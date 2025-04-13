@@ -1,0 +1,15 @@
+Hi Alius Scipio
+Hier sind deine zugeteilten Ethiken:
+
+ethics
+['Authoritarian', 'Pacifist', 'Spiritualist']
+['Fanatic Pacifist', 'Spiritualist']
+['Authoritarian', 'Pacifist', 'Xenophile']
+
+
+Und natürlich deine passenden Ursprünge:
+
+['Lost Colony', 'Common Ground', 'Ocean Paradise', 'Fear of the Dark']
+
+Falls irgendwelche Unklarheiten oder Fehler aufkommen schreibt mich gerne an.
+Ansonsten solltet ihr nicht eure finale Wahl mir mitteilen, denn ich kenne eure Auswahl nicht.

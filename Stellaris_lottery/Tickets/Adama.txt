@@ -1,0 +1,15 @@
+Hi Adama
+Hier sind deine zugeteilten Ethiken:
+
+ethics
+['Egalitarian', 'Fanatic Xenophile']
+['Authoritarian', 'Fanatic Xenophile']
+['Pacifist', 'Xenophile', 'Materialist']
+
+
+Und natürlich deine passenden Ursprünge:
+
+['Fruitful Partnership', 'Doomsday', 'Slingshot to the Stars', 'Riftworld']
+
+Falls irgendwelche Unklarheiten oder Fehler aufkommen schreibt mich gerne an.
+Ansonsten solltet ihr nicht eure finale Wahl mir mitteilen, denn ich kenne eure Auswahl nicht.

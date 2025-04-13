@@ -1,0 +1,15 @@
+Hi Orangensaft
+Hier sind deine zugeteilten Ethiken:
+
+ethics
+['Fanatic Authoritarian', 'Xenophile']
+['Authoritarian', 'Xenophobe', 'Materialist']
+['Pacifist', 'Xenophile', 'Spiritualist']
+
+
+Und natürlich deine passenden Ursprünge:
+
+['Galactic Doorstep', 'Calamitous Birth', 'Here Be Dragons', 'Payback']
+
+Falls irgendwelche Unklarheiten oder Fehler aufkommen schreibt mich gerne an.
+Ansonsten solltet ihr nicht eure finale Wahl mir mitteilen, denn ich kenne eure Auswahl nicht.

@@ -1,0 +1,15 @@
+Hi Gunsky
+Hier sind deine zugeteilten Ethiken:
+
+ethics
+['Pacifist', 'Xenophobe', 'Spiritualist']
+['Xenophobe', 'Fanatic Materialist']
+['Fanatic Xenophobe', 'Materialist']
+
+
+Und natürlich deine passenden Ursprünge:
+
+['Clone Army', 'Shattered Ring', 'Teachers of the Shroud', 'Cybernetic Creed']
+
+Falls irgendwelche Unklarheiten oder Fehler aufkommen schreibt mich gerne an.
+Ansonsten solltet ihr nicht eure finale Wahl mir mitteilen, denn ich kenne eure Auswahl nicht.

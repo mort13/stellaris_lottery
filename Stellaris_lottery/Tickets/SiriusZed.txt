@@ -1,0 +1,15 @@
+Hi SiriusZed
+Hier sind deine zugeteilten Ethiken:
+
+ethics
+['Fanatic Militarist', 'Xenophobe']
+['Egalitarian', 'Xenophile', 'Spiritualist']
+['Authoritarian', 'Militarist', 'Xenophile']
+
+
+Und natürlich deine passenden Ursprünge:
+
+['Remnants', 'Hegemon', 'Imperial Fiefdom', 'Under One Rule']
+
+Falls irgendwelche Unklarheiten oder Fehler aufkommen schreibt mich gerne an.
+Ansonsten solltet ihr nicht eure finale Wahl mir mitteilen, denn ich kenne eure Auswahl nicht.

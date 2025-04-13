@@ -77,7 +77,7 @@ def write_out(pairing_list):
     for i in range(len(pairing_list)):
         name = pairing_list[i][0]
         origins = str(pairing_list[i][2])
-        f = open("Tickets/"+name, "w")
+        f = open(name+".txt", "w")
         f.write("Hi "+name+
                 "\nHier sind deine zugeteilten Ethiken:\n\n")
         for j in range(len(pairing_list[i][1])):

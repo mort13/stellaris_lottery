@@ -1,0 +1,15 @@
+Hi Wildcard
+Hier sind deine zugeteilten Ethiken:
+
+ethics
+['Fanatic Xenophile', 'Spiritualist']
+['Pacifist', 'Fanatic Spiritualist']
+['Militarist', 'Xenophobe', 'Spiritualist']
+
+
+Und natürlich deine passenden Ursprünge:
+
+['Prosperous Unification', 'Post-Apocalyptic', 'Necrophage', 'Broken Shackles', 'Treasure Hunters']
+
+Falls irgendwelche Unklarheiten oder Fehler aufkommen schreibt mich gerne an.
+Ansonsten solltet ihr nicht eure finale Wahl mir mitteilen, denn ich kenne eure Auswahl nicht.

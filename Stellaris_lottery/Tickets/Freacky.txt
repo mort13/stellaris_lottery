@@ -1,0 +1,15 @@
+Hi Freacky
+Hier sind deine zugeteilten Ethiken:
+
+ethics
+['Fanatic Authoritarian', 'Spiritualist']
+['Militarist', 'Xenophile', 'Spiritualist']
+['Egalitarian', 'Pacifist', 'Materialist']
+
+
+Und natürlich deine passenden Ursprünge:
+
+['Life-Seeded', 'Void Dwellers', 'Overtuned', 'Primal Calling']
+
+Falls irgendwelche Unklarheiten oder Fehler aufkommen schreibt mich gerne an.
+Ansonsten solltet ihr nicht eure finale Wahl mir mitteilen, denn ich kenne eure Auswahl nicht.
