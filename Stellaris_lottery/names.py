@@ -13,7 +13,7 @@ import random
 
 players = [
     "Adama",
-    "Freacky",
+    "Grave",
     "Niclaz",
     "Alius Scipio",
     "Mort",
@@ -21,7 +21,8 @@ players = [
     "SiriusZed",
     "BlackDragonCH",
     "Gunsky",
-    "Wildcard"
+    "Blacklight",
+    "Nebuchadnezza"
     ]
 
 gestalt_num = random.randrange(1,4,1)
@@ -118,9 +119,13 @@ origin_ethics_mapping = {
     "Riftworld": ethics,
     "Cybernetic Creed": ethics[14:16],
     "Synthetic Fertility": ethics[:14],
-    "Arc Welders": ethics[-1],
+    "Arc Welders": ethics,
     "Storm Chasers":ethics,
     "Primal Calling":ethics,
-    "Treasure Hunters":ethics
+    "Treasure Hunters":ethics,
+    "Evolutionary Predators":ethics,
+    "Starlit Citadel":ethics,
+    "Wilderness":ethics[-1],
+    "Hard Reset":
 }
 
