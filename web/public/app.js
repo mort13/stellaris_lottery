@@ -108,15 +108,16 @@ function discordButton(label = "Sign in with Discord") {
   return h(
     "a",
     { class: "btn btn-discord", href: loginHref() },
-    h("svg", { class: "discord-mark", viewBox: "0 0 24 24", "aria-hidden": "true" },
+    svg("svg", { class: "discord-mark", viewBox: "0 0 24 24", "aria-hidden": "true" },
       svg("path", { d: "M20.3 4.4A19.6 19.6 0 0 0 15.4 3l-.6 1.3a18.2 18.2 0 0 0-5.6 0L8.6 3a19.5 19.5 0 0 0-4.9 1.5C.6 9.1-.3 13.6.2 18a19.7 19.7 0 0 0 6 3l1.3-2a12.8 12.8 0 0 1-2-1l.5-.4a14 14 0 0 0 12 0l.5.4-2 1 1.3 2a19.6 19.6 0 0 0 6-3c.5-5.1-.8-9.6-3.5-13.6ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.4S6.8 10.5 8 10.5s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z" })),
     label,
   );
 }
 
-function svg(tag, attrs) {
+function svg(tag, attrs = {}, ...children) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...children);
   return el;
 }
 
@@ -405,6 +406,187 @@ function renderAccount(user) {
   account.replaceChildren(avatar(user), h("span", { class: "account-name" }, user.name), signOut);
 }
 
+// ------------------------------------------------------------------ the space station
+
+// A station in the middle and one ship per player in a berth around it, facing the station.
+// Ships of players who joined since you last looked fly in; ships of players who left fly off.
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const ST = { w: 640, h: 300, cx: 320, cy: 150 };
+
+function berthRing(n, rx, ry, offset) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = -Math.PI / 2 + offset + (i * 2 * Math.PI) / n;
+    const x = ST.cx + rx * Math.cos(a);
+    const y = ST.cy + ry * Math.sin(a);
+    const len = Math.hypot(x - ST.cx, y - ST.cy);
+    // `face` turns a ship towards the station; `out` points away from it, where ships come from and go to.
+    return { x, y, face: (Math.atan2(ST.cy - y, ST.cx - x) * 180) / Math.PI, out: [(x - ST.cx) / len, (y - ST.cy) / len] };
+  });
+}
+// 30 berths, the most players a session can have: 10 close in, 20 further out.
+const BERTHS = [...berthRing(10, 125, 78, 0), ...berthRing(20, 232, 124, Math.PI / 20)];
+
+/** A small seeded random generator, so a session's star field looks the same on every visit. */
+function seededRandom(seed) {
+  let a = 0;
+  for (const ch of seed) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function stationArt(seed) {
+  const rand = seededRandom(seed);
+  const { cx, cy } = ST;
+  const stars = svg("g", { class: "stars" });
+  for (let i = 0; i < 48; i++) {
+    const star = svg("circle", { cx: (rand() * ST.w).toFixed(1), cy: (rand() * ST.h).toFixed(1), r: rand() < 0.15 ? 1.3 : 0.7 });
+    if (rand() < 0.3) {
+      star.classList.add("twinkle");
+      star.style.animationDelay = `${(rand() * 3.6).toFixed(2)}s`;
+    }
+    stars.append(star);
+  }
+  const panels = [-104, -82, 62, 84].flatMap((dx) => [
+    svg("rect", { class: "panel", x: cx + dx, y: cy - 16, width: 20, height: 32 }),
+    svg("path", { class: "panel-grid", d: `M${cx + dx} ${cy - 5}h20M${cx + dx} ${cy + 5}h20M${cx + dx + 10} ${cy - 16}v32` }),
+  ]);
+  const spokes = [45, 135, 225, 315].map((deg) => {
+    const a = (deg * Math.PI) / 180;
+    return svg("line", {
+      class: "spoke", x1: cx + 16 * Math.cos(a), y1: cy + 16 * Math.sin(a), x2: cx + 38 * Math.cos(a), y2: cy + 38 * Math.sin(a),
+    });
+  });
+  const modules = [0, 90, 180, 270].map((deg) =>
+    svg("rect", { class: "module", x: cx - 6, y: cy - 50, width: 12, height: 8, transform: `rotate(${deg} ${cx} ${cy})` }));
+  return [
+    stars,
+    svg("line", { class: "truss", x1: cx - 104, y1: cy, x2: cx + 104, y2: cy }),
+    ...panels,
+    svg("g", { class: "ring" },
+      svg("circle", { class: "ring-inner", cx, cy, r: 38 }), ...spokes, svg("circle", { class: "ring-outer", cx, cy, r: 46 }), ...modules),
+    svg("circle", { class: "hub", cx, cy, r: 16 }),
+    svg("circle", { class: "core", cx, cy, r: 5 }),
+    svg("circle", { class: "beacon", cx: cx - 107, cy, r: 2.2 }),
+    svg("circle", { class: "beacon", cx: cx + 107, cy, r: 2.2 }),
+  ];
+}
+
+function loadIds(key) {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(key)) ?? []);
+  } catch {
+    return new Set();
+  }
+}
+function saveIds(key, ids) {
+  try {
+    localStorage.setItem(key, JSON.stringify([...ids]));
+  } catch {
+    /* storage off: every ship flies in again next time */
+  }
+}
+
+/**
+ * The station. `update(crew, { capacity, open })` takes [{ id, name, you, locked, berth? }] in join
+ * order and docks one ship per entry; `capacity` free berths get a marker. With `memory`, the ids
+ * docked last time are kept in localStorage, so on the next visit only newcomers fly in.
+ */
+function createStation(seed, { memory = null, status = true } = {}) {
+  const marks = svg("g", {});
+  const fleet = svg("g", {});
+  const root = svg("svg", { class: "station", viewBox: `0 0 ${ST.w} ${ST.h}`, role: "img" }, ...stationArt(seed), marks, fleet);
+  const line = status ? h("p", { class: "dock-status" }) : null;
+  const ships = new Map(); // id -> ship
+  const seenBefore = memory ? loadIds(memory) : new Set();
+  let first = true;
+
+  function makeShip(index) {
+    const berth = BERTHS[index];
+    const body = svg("g", { transform: `rotate(${berth.face.toFixed(1)})` },
+      svg("path", { class: "flame", d: "M-6 0L-11 -3L-17 0L-11 3Z" }),
+      svg("path", { class: "ship-hull", d: "M10 0L-7 -6L-3 0L-7 6Z" }));
+    const title = svg("title");
+    const label = svg("text", { class: "ship-label", y: 19, "text-anchor": "middle" });
+    const g = svg("g", { class: "ship" }, title, body, label);
+    g.style.transform = `translate(${berth.x.toFixed(1)}px, ${berth.y.toFixed(1)}px)`;
+    return { g, body, title, label, berth, index };
+  }
+  const far = (berth, d = 460) => `translate(${(berth.x + berth.out[0] * d).toFixed(1)}px, ${(berth.y + berth.out[1] * d).toFixed(1)}px)`;
+
+  function flyIn(ship, delay) {
+    if (reducedMotion.matches) return;
+    ship.g.classList.add("flying");
+    const anim = ship.g.animate(
+      [{ transform: far(ship.berth), opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: ship.g.style.transform, opacity: 1 }],
+      { duration: 2400, delay, easing: "cubic-bezier(0.12, 0.7, 0.2, 1)", fill: "backwards" });
+    anim.onfinish = () => {
+      ship.g.classList.remove("flying");
+      ship.g.classList.add("arrived");
+    };
+  }
+
+  function depart(ship) {
+    if (reducedMotion.matches || !ship.g.isConnected) return ship.g.remove();
+    ship.body.setAttribute("transform", `rotate(${(ship.berth.face + 180).toFixed(1)})`);
+    ship.g.classList.add("flying");
+    const anim = ship.g.animate([{ transform: ship.g.style.transform, opacity: 1 }, { transform: far(ship.berth), opacity: 0 }],
+      { duration: 1800, easing: "cubic-bezier(0.6, 0, 0.9, 0.5)", fill: "forwards" });
+    anim.onfinish = () => ship.g.remove();
+  }
+
+  function update(crew, { capacity = 0, open = false } = {}) {
+    const ids = new Set(crew.map((c) => c.id));
+    for (const [id, ship] of ships) {
+      if (ids.has(id)) continue;
+      ships.delete(id);
+      depart(ship);
+    }
+    const taken = new Set([...ships.values()].map((s) => s.index));
+    const arrivals = [];
+    for (const c of crew) {
+      let ship = ships.get(c.id);
+      if (!ship) {
+        const index = c.berth !== undefined && !taken.has(c.berth) ? c.berth : BERTHS.findIndex((_, i) => !taken.has(i));
+        if (index === -1) continue;
+        taken.add(index);
+        ship = makeShip(index);
+        ships.set(c.id, ship);
+        fleet.append(ship.g);
+        if (!(first && seenBefore.has(c.id))) arrivals.push({ ship, name: c.you ? "you" : c.name });
+      }
+      ship.g.classList.toggle("you", Boolean(c.you));
+      ship.g.classList.toggle("locked", Boolean(c.locked));
+      ship.title.textContent = c.you ? "You" : c.name ?? "A player";
+      ship.label.textContent = c.you ? "YOU" : "";
+    }
+    arrivals.forEach(({ ship }, i) => flyIn(ship, i * 140));
+
+    marks.replaceChildren(...BERTHS.slice(0, capacity).flatMap((b, i) => (taken.has(i) ? [] : [svg("circle", { class: "berth", cx: b.x, cy: b.y, r: 3 })])));
+    const n = ships.size;
+    root.setAttribute("aria-label", `A space station with ${n} ship${n === 1 ? "" : "s"} docked, one for each player.`);
+    if (line) {
+      const free = Math.max(0, capacity - n);
+      const text = [`${n} ship${n === 1 ? "" : "s"} docked`];
+      if (open) text.push(`${free} berth${free === 1 ? "" : "s"} free`);
+      // On a first visit everyone flies in; only name newcomers when there was something to compare with.
+      const named = arrivals.filter((a) => a.name);
+      const news = named.length && !(first && seenBefore.size === 0)
+        ? h("span", { class: "incoming" }, ` · Incoming: ${named.map((a) => a.name).join(", ")}`)
+        : null;
+      line.replaceChildren(...[text.join(" · "), news].filter(Boolean));
+    }
+    first = false;
+    if (memory) saveIds(memory, ids);
+  }
+
+  return { element: h("div", { class: "dock" }, root, line), update };
+}
+
 // ------------------------------------------------------------------ start page
 
 const LOGIN_MESSAGES = {
@@ -421,7 +603,10 @@ async function homeView() {
   const [me, meta] = await Promise.all([api("/me"), loadMeta()]);
   renderAccount(me.user);
 
+  const deco = createStation("stellaris", { status: false });
+  deco.element.setAttribute("aria-hidden", "true");
   const hero = h("section", { class: "hero" },
+    deco.element,
     h("h1", {}, "Draw your empires"),
     h("p", { class: "lead" },
       "Every player gets a few random ethic combinations and the origins that fit them. Nobody, not even the host, sees anyone else's lot."),
@@ -438,10 +623,11 @@ async function homeView() {
         h("h2", {}, "Sign in to start"),
         h("p", {}, "Opening and joining sessions needs a Discord account. The lottery only sees your Discord name and avatar."),
         discordButton()));
-    return;
+  } else {
+    render(banner, hero, createForm(me, meta), sessionLists(me));
   }
-
-  render(banner, hero, createForm(me, meta), sessionLists(me));
+  // A few ships spread over both rings dock at the start page's station.
+  deco.update([0, 3, 6, 8, 12, 17, 21, 25, 28].map((berth) => ({ id: `deco-${berth}`, name: null, berth })));
 }
 
 function createForm(me, meta) {
@@ -547,11 +733,25 @@ async function sessionView(id) {
   renderSession(data);
 }
 
-/** Renders the session page. Every session API call answers with this same shape, so actions just re-render. */
-function renderSession({ session: s, viewer, players }) {
+/** Every session API call answers with the session page's data, so actions just re-render. */
+const sessionCall = (id) => (path, method, body) => api(`/sessions/${encodeURIComponent(id)}${path}`, { method, body }).then(renderSession);
+
+let dock = null; // the session page's station, kept across re-renders so ships don't fly in twice
+let shown = null; // the data on screen, to tell what changed when polling
+let poller = null;
+
+/** One ship per player. Signed-out visitors only get the count, so their ships stay anonymous. */
+const crewOf = ({ session: s, viewer, players }) =>
+  players
+    ? players.map((p) => ({ id: p.id, name: p.name, you: p.id === viewer?.id, locked: p.locked }))
+    : Array.from({ length: s.playerCount }, (_, i) => ({ id: `#${i + 1}`, name: null }));
+
+function renderSession(data) {
+  const { session: s, viewer, players } = data;
   const isHost = viewer?.isHost ?? false;
-  const call = (path, method, body) => api(`/sessions/${encodeURIComponent(s.id)}${path}`, { method, body }).then(renderSession);
+  const call = sessionCall(s.id);
   const hasLot = Boolean(viewer?.lot);
+  if (dock?.id !== s.id) dock = { id: s.id, station: createStation(s.id, { memory: `sl-dock-${s.id}${players ? "" : "-anon"}` }) };
 
   render(
     h("section", { class: "title-row" },
@@ -563,14 +763,49 @@ function renderSession({ session: s, viewer, players }) {
     isHost && !s.drawn ? null : draftRules(s), // before the draw the host sees it in the settings form
     viewer ? playerSection(s, viewer, call) : signInCard(s),
     isHost && s.open ? inviteCard(s) : null,
+    crewCard(s, players, viewer, call, dock.station.element),
     s.pool && viewer ? poolCard(s) : null,
     hasLot && !leftoverPending(s) ? null : h("section", { class: "card" }, h("h2", {}, "Timeline"), timeline(s)),
-    players ? rosterCard(s, players, viewer, call) : null,
     isHost ? hostSettings(s, call) : null,
     isHost ? hostActions(s, players ?? [], call) : null,
   );
+  dock.station.update(crewOf(data), { capacity: s.maxPlayers, open: s.open });
+  shown = data;
   startTicker(() => route());
+  // While people can still join or lock in, look for changes every 15 seconds the page is on screen.
+  clearInterval(poller);
+  poller = s.open || (s.revealed && (players ?? []).some((p) => !p.locked)) ? setInterval(pollSession, 15000) : null;
 }
+
+/** What, besides the roster, would change the page. The pool counts are left out on purpose. */
+const pageState = ({ session: s, viewer }) =>
+  JSON.stringify([s.open, s.drawn, s.revealed, s.leftoverDrawn, s.drawAt, s.revealAt, s.leftoverAt, s.name, s.settings,
+    viewer?.joined, viewer?.late, Boolean(viewer?.lot), viewer?.pick ?? null]);
+
+async function pollSession() {
+  if (document.visibilityState !== "visible" || !shown) return;
+  const id = shown.session.id;
+  let data;
+  try {
+    data = await api(`/sessions/${encodeURIComponent(id)}`);
+  } catch {
+    return; // offline for a moment: try again next time
+  }
+  if (shown?.session.id !== id) return;
+  const card = document.getElementById("crew");
+  if (pageState(data) !== pageState(shown) || !card) return renderSession(data);
+  // Only the roster changed: swap it and dock or undock ships, so forms keep what's typed in them.
+  const fresh = crewCard(data.session, data.players, data.viewer, sessionCall(id), null);
+  card.querySelector("h2").replaceWith(fresh.querySelector("h2"));
+  const body = card.querySelector(".crew-body");
+  const newBody = fresh.querySelector(".crew-body");
+  if (body && newBody) body.replaceWith(newBody);
+  dock.station.update(crewOf(data), { capacity: data.session.maxPlayers, open: data.session.open });
+  shown = data;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && poller) pollSession();
+});
 
 function signInCard(s) {
   const text = !s.open
@@ -745,7 +980,9 @@ function inviteCard(s) {
         : "Send this link to your players, for example in Discord. They sign in with Discord and join until the draw."));
 }
 
-function rosterCard(s, players, viewer, call) {
+/** The station and, for signed-in viewers, the roster under it. `station` is null when only the roster is rebuilt. */
+function crewCard(s, players, viewer, call, station) {
+  if (!players) return h("section", { class: "card", id: "crew" }, h("h2", {}, `Docked: ${s.playerCount} / ${s.maxPlayers}`), station);
   const isHost = viewer?.isHost ?? false;
   const status = (p) => {
     const tags = [];
@@ -773,17 +1010,20 @@ function rosterCard(s, players, viewer, call) {
         `Forfeit ${p.name}'s lot? ${p.id === viewer.id ? "You leave" : "They leave"} the game, and the whole lot goes back into the pool.`)
       : removeButton(p, `Remove ${p.name}`, `Remove ${p.name} from the session?`);
   };
-  return h("section", { class: "card" },
+  return h("section", { class: "card", id: "crew" },
     h("h2", {}, `Players (${players.length} / ${s.maxPlayers})`),
-    players.length === 0
-      ? h("p", { class: "muted" }, "Nobody has joined yet.")
-      : h("ul", { class: "roster" },
-        players.map((p) => h("li", {},
-          h("span", { class: "person" }, avatar(p), p.name,
-            p.id === s.host.id ? h("span", { class: "tag" }, "host") : null,
-            p.id === viewer?.id ? h("span", { class: "tag" }, "you") : null),
-          h("span", { class: "roster-status" }, status(p), hostButton(p))))),
-    isHost && s.drawn ? h("p", { class: "hint" }, "× forfeits a player's lot: they leave the game and everything in their lot goes back into the pool.") : null,
+    station,
+    h("div", { class: "crew-body" },
+      players.length === 0
+        ? h("p", { class: "muted" }, "Nobody has joined yet.")
+        : h("ul", { class: "roster" },
+          players.map((p) => h("li", {},
+            h("span", { class: "person" }, avatar(p), p.name,
+              p.id === s.host.id ? h("span", { class: "tag" }, "host") : null,
+              p.id === viewer?.id ? h("span", { class: "tag" }, "you") : null),
+            h("span", { class: "roster-status" }, status(p), hostButton(p))))),
+      s.revealed ? h("p", { class: "hint" }, "Filled ships have locked in.") : null,
+      isHost && s.drawn ? h("p", { class: "hint" }, "× forfeits a player's lot: they leave the game and everything in their lot goes back into the pool.") : null),
   );
 }
 

@@ -16,7 +16,9 @@ It runs on Cloudflare Workers with a D1 database.
   run, or the host deletes it, it no longer counts. Change the number with `MAX_OPEN_SESSIONS` in
   `wrangler.jsonc`.
 - **Joining:** the invite link is `/s/<id>`. Each Discord account gets one seat per session. The host
-  joins like anyone else if they want to play too.
+  joins like anyone else if they want to play too. The session page shows a space station with one
+  ship per player. While people can still join or lock in, the page looks for changes every 15 seconds
+  it's on screen: newcomers' ships fly in, and locked-in players' ships fill in.
 - **The draw:** the first request after the draw date runs the lottery, so no cron job is needed. From the
   reveal date on, each player sees their ethic options and origins on the session page. The host can
   also draw or reveal early.

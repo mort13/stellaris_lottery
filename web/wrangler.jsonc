@@ -10,6 +10,9 @@
   "routes": [{ "pattern": "stellaris.scanlake.rocks", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
+  // Without this, `wrangler dev` hands the Worker the live address as the request URL, and local
+  // sign-in and form posts break. Keep it in step with the port `npm run dev` uses.
+  "dev": { "host": "localhost:8787" },
 
   // The pages in public/ are one small single-page app. Unknown paths such as
   // /s/<id>, /me and /host fall back to index.html; /api/* goes to the Worker.
