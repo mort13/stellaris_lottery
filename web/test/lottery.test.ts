@@ -5,11 +5,13 @@ import {
   allEthicCombos,
   countGestalts,
   dealFromPool,
+  draftCombos,
   drawLots,
   firstPool,
   leftoverPool,
   maxPlayers,
   originFits,
+  rulesetEthics,
   type Holding,
   type Lot,
   type Settings,
@@ -26,7 +28,15 @@ function seeded(seed: number): () => number {
 }
 
 const players = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
-const vanilla = (over: Partial<Settings> = {}): Settings => ({ ruleset: "vanilla", optionsPerPlayer: 3, gestaltMin: 0, gestaltMax: 0, ...over });
+const vanilla = (over: Partial<Settings> = {}): Settings => ({
+  ruleset: "vanilla",
+  optionsPerPlayer: 3,
+  gestaltMin: 0,
+  gestaltMax: 0,
+  ethics: null,
+  excludedOrigins: [],
+  ...over,
+});
 const isGestaltOption = (option: string[]) => option.length === 1 && option[0] === GESTALT;
 
 test("vanilla has the 80 ethic combinations the Python script documents", () => {
@@ -153,6 +163,45 @@ test("a full vanilla table still works", () => {
   assert.equal(lots.size, 26);
   for (const lot of lots.values()) assert.equal(lot.ethics.length, 3);
   assert.equal([...lots.values()].filter((l) => isGestaltOption(l.ethics[0])).length, 3);
+});
+
+test("every ruleset ethic can be filtered, regular and fanatic separately", () => {
+  assert.equal(rulesetEthics(RULESETS.vanilla).length, 16);
+  assert.equal(rulesetEthics(RULESETS.evolved).length, 28);
+  const fromCombos = new Set(allEthicCombos(RULESETS.vanilla).flat());
+  assert.deepEqual([...fromCombos].sort(), [...rulesetEthics(RULESETS.vanilla)].sort());
+});
+
+test("an ethics filter drafts only combinations built from the allowed ethics", () => {
+  const ethics = ["Fanatic Militarist", "Militarist", "Egalitarian", "Xenophobe"];
+  const combos = draftCombos({ ruleset: "vanilla", ethics }).map((c) => [...c].sort().join("|")).sort();
+  assert.deepEqual(combos, ["Egalitarian|Fanatic Militarist", "Egalitarian|Militarist|Xenophobe", "Fanatic Militarist|Xenophobe"]);
+  assert.equal(maxPlayers({ ruleset: "vanilla", optionsPerPlayer: 1, ethics }), 3);
+  assert.equal(maxPlayers({ ruleset: "vanilla", optionsPerPlayer: 3, ethics }), 1);
+  // Allowing a fanatic ethic doesn't allow the regular one, and the other way round.
+  assert.equal(draftCombos({ ruleset: "vanilla", ethics: ["Fanatic Militarist", "Fanatic Xenophile"] }).length, 0);
+
+  for (let seed = 1; seed <= 50; seed++) {
+    const lots = drawLots(players(3), vanilla({ optionsPerPlayer: 1, ethics, gestaltMax: 1 }), seeded(seed));
+    for (const lot of lots.values()) {
+      for (const option of lot.ethics) assert.ok(isGestaltOption(option) || option.every((e) => ethics.includes(e)), `${option}`);
+    }
+  }
+  // Null drafts everything.
+  assert.equal(draftCombos({ ruleset: "vanilla", ethics: null }).length, 80);
+});
+
+test("excluded origins are never dealt, not even in the leftover draw", () => {
+  const excludedOrigins = ["Remnants", "Clone Army", "Tree of Life", "Mechanist"];
+  const settings = vanilla({ excludedOrigins, gestaltMin: 1, gestaltMax: 1 });
+  for (let seed = 1; seed <= 50; seed++) {
+    const rng = seeded(seed);
+    const lots = [...drawLots(players(6), settings, rng).values()];
+    for (const lot of lots) for (const o of lot.origins) assert.ok(!excludedOrigins.includes(o.name), o.name);
+    // Two players forfeit: their lots go back, still without the excluded origins.
+    const pool = leftoverPool(settings, 1, lots.slice(2).map((lot) => ({ lot })));
+    for (const o of pool.origins) assert.ok(!excludedOrigins.includes(o), o);
+  }
 });
 
 test("an empty roster draws nothing", () => {

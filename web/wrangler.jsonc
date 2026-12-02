@@ -5,9 +5,10 @@
   "compatibility_date": "2026-12-02",
   "compatibility_flags": ["nodejs_compat"],
 
-  // Served at https://stellaris-lottery.mo-55d.workers.dev. No per-version preview
-  // URLs: Discord only accepts the one redirect address registered for the app.
-  "workers_dev": true,
+  // Served only at https://stellaris.scanlake.rocks: no workers.dev address and no per-version
+  // preview URLs, because Discord only accepts the redirect addresses registered for the app.
+  "routes": [{ "pattern": "stellaris.scanlake.rocks", "custom_domain": true }],
+  "workers_dev": false,
   "preview_urls": false,
 
   // The pages in public/ are one small single-page app. Unknown paths such as

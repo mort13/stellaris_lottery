@@ -12,6 +12,14 @@ export interface Settings {
    */
   gestaltMin: number;
   gestaltMax: number;
+  /**
+   * The single ethics (regular and fanatic count separately) that combinations may
+   * be built from; null drafts all of the ruleset's. A combination is drafted only
+   * if every ethic in it is allowed.
+   */
+  ethics: string[] | null;
+  /** Origins left out of the draft. */
+  excludedOrigins: string[];
 }
 
 export interface DrawnOrigin {
@@ -77,16 +85,37 @@ function namesFor(values: number[], rules: Ruleset): string[] {
   return names;
 }
 
-const comboCache = new Map<RulesetId, number>();
+/** Every single ethic of a ruleset, regular and fanatic: what the ethics filter picks from. */
+export function rulesetEthics(rules: Ruleset): string[] {
+  return rules.axes.flatMap((a) => [`Fanatic ${a.pos}`, a.pos, a.neg, `Fanatic ${a.neg}`]);
+}
+
+const comboCache = new Map<RulesetId, readonly string[][]>();
+
+/**
+ * The ethic combinations a session drafts: every legal combination of the ruleset
+ * that uses only the allowed ethics (all of them when `ethics` is null).
+ */
+export function draftCombos(settings: Pick<Settings, "ruleset" | "ethics">): string[][] {
+  let all = comboCache.get(settings.ruleset);
+  if (!all) {
+    all = allEthicCombos(RULESETS[settings.ruleset]);
+    comboCache.set(settings.ruleset, all);
+  }
+  if (!settings.ethics) return [...all];
+  const allowed = new Set(settings.ethics);
+  return all.filter((combo) => combo.every((e) => allowed.has(e)));
+}
+
+/** The origins a session drafts: all but the excluded ones. */
+export function draftOrigins(settings: Pick<Settings, "excludedOrigins">): string[] {
+  const excluded = new Set(settings.excludedOrigins);
+  return Object.keys(ORIGINS).filter((o) => !excluded.has(o));
+}
 
 /** Most players a session can hold before the ethic combinations run out. */
-export function maxPlayers(settings: Pick<Settings, "ruleset" | "optionsPerPlayer">): number {
-  let count = comboCache.get(settings.ruleset);
-  if (count === undefined) {
-    count = allEthicCombos(RULESETS[settings.ruleset]).length;
-    comboCache.set(settings.ruleset, count);
-  }
-  return Math.min(MAX_PLAYERS, Math.floor(count / settings.optionsPerPlayer));
+export function maxPlayers(settings: Pick<Settings, "ruleset" | "optionsPerPlayer" | "ethics">): number {
+  return Math.min(MAX_PLAYERS, Math.floor(draftCombos(settings).length / settings.optionsPerPlayer));
 }
 
 export function originFits(origin: string, option: string[]): boolean {
@@ -112,8 +141,8 @@ export function firstPool(settings: Settings, rng: () => number = secureRandom):
   const { gestaltMin: min, gestaltMax: max } = settings;
   const gestalts = min + Math.floor(rng() * (max - min + 1));
   return {
-    ethics: [...gestaltOptions(gestalts), ...allEthicCombos(RULESETS[settings.ruleset])],
-    origins: Object.keys(ORIGINS),
+    ethics: [...gestaltOptions(gestalts), ...draftCombos(settings)],
+    origins: draftOrigins(settings),
   };
 }
 
@@ -151,9 +180,9 @@ export function leftoverPool(settings: Settings, gestaltCount: number, holdings:
   return {
     ethics: [
       ...gestaltOptions(gestaltCount - heldGestalts),
-      ...allEthicCombos(RULESETS[settings.ruleset]).filter((option) => !heldEthics.has(comboKey(option))),
+      ...draftCombos(settings).filter((option) => !heldEthics.has(comboKey(option))),
     ],
-    origins: Object.keys(ORIGINS).filter((origin) => !heldOrigins.has(origin)),
+    origins: draftOrigins(settings).filter((origin) => !heldOrigins.has(origin)),
   };
 }
 

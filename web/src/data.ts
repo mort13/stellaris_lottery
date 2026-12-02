@@ -102,4 +102,29 @@ export const ORIGINS: Record<string, OriginRule> = {
   "Storm Chasers": ANY,
   "Primal Calling": ANY,
   "Treasure Hunters": ANY,
+
+  // Added from the game files (common/governments/civics/00_origins.txt, v4.6.1). Only ethic and
+  // Gestalt rules are kept; civic, species and authority rules are left to the player.
+  // Free
+  "Hard Reset": { requires: ["Fanatic Militarist", "Militarist"], forbids: ["Fanatic Spiritualist", "Fanatic Xenophile"] },
+  // BioGenesis
+  "Evolutionary Predators": ANY,
+  "Starlit Citadel": ANY,
+  "Wilderness": GESTALT_ONLY, // Hive Mind only
+  // Shadows of the Shroud
+  "Shroud-Forged": GESTALT_ONLY, // Machine Intelligence only
+  "Mindwardens": { forbids: ["Fanatic Pacifist", "Pacifist", GESTALT] },
+  "Endbringers": { forbids: ["Fanatic Pacifist", "Pacifist", GESTALT] },
+  // Infernals Species Pack
+  "Red Giant": ANY,
+  "Cosmic Dawn": NOT_GESTALT, // Infernal species only
+  // Nomads: all four make the empire nomadic
+  "Voidfarers": ANY,
+  "The Sacred Path": { requires: ["Fanatic Spiritualist", "Spiritualist"] },
+  "Heirs of the Khan": { requires: ["Fanatic Militarist", "Militarist"] }, // oligarchic, dictatorial or imperial
+  "Forever Cruise": { forbids: ["Fanatic Xenophobe", "Xenophobe"] },
+  // Willpower
+  "Great Mosaic": ANY,
+  "Golden Generation": NOT_GESTALT,
+  "Lost Makers": GESTALT_ONLY, // Machine Intelligence only
 };

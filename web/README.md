@@ -41,7 +41,9 @@ data in `src/data.ts`. Differences from the Python script:
   origin if *any* ethic of the option was allowed. That made exclusions ineffective: Hegemon could go
   to an Egalitarian empire because its Militarist ethic was allowed. `data.ts` now says what an origin
   `requires` (at least one of) and `forbids` (none of). The lists come from your slices, including
-  Broken Shackles, which `names.py` lets go to Fanatic Xenophobes.
+  Broken Shackles, which `names.py` lets go to Fanatic Xenophobes. The origins from BioGenesis through
+  Willpower, and the free Hard Reset, aren't in `names.py`; their rules come from the game files of
+  version 4.6.1. Machine versions of an origin, such as Voidforged for Void Dwellers, count as that origin.
 - **Origins are shuffled before dealing.** The script dealt them in a fixed order, so the same origins
   always ended up in the same hand.
 - **Origins fit any of the player's options, not just option 1.** Each player first gets one origin for
@@ -52,6 +54,13 @@ data in `src/data.ts`. Differences from the Python script:
   number in between at random, and each Gestalt option goes to a different player as their first option.
   Set both to the same number for an exact count; 0 to 1 is the script's coin flip and the default.
   Gestalt options nobody was dealt, or that were handed back, go to late joiners in the leftover draw.
+- **The host chooses what's drafted.** Under Lottery settings, each single ethic can be switched off,
+  fanatic and regular separately; a combination is drafted only if all its ethics are on. For example,
+  only Militarist, Fanatic Militarist, Egalitarian and Xenophobe leaves three vanilla combinations
+  (Militarist + Egalitarian + Xenophobe, Fanatic Militarist + Egalitarian, Fanatic Militarist +
+  Xenophobe), so room for three players with one option each. The form counts the combinations and the
+  player limit while you pick. Origins can be left out the same way. Players see the choices under
+  "What's in the draft" on the session page.
 - Other per-session settings: ruleset (vanilla or Stellaris Evolved) and ethic options per player.
 
 ## Code
@@ -83,8 +92,8 @@ your real Discord app locally instead, follow the comments in `.dev.vars.example
 
 ## Deploy to Cloudflare
 
-This copy runs at <https://stellaris-lottery.mo-55d.workers.dev>. After changes, run `npm run deploy`:
-it applies new migrations to the remote database, then deploys.
+This copy runs at <https://stellaris.scanlake.rocks>, set in `routes` in `wrangler.jsonc`. After changes,
+run `npm run deploy`: it applies new migrations to the remote database, then deploys.
 
 To set it up from scratch, for example on another Cloudflare account:
 
@@ -95,11 +104,14 @@ To set it up from scratch, for example on another Cloudflare account:
    npx wrangler d1 create stellaris-lottery     # put the printed database_id into wrangler.jsonc
    npx wrangler d1 migrations apply stellaris-lottery --remote
    ```
-2. **Create a Discord application** at <https://discord.com/developers/applications>. Under **OAuth2**,
-   add the redirect `https://stellaris-lottery.<your-subdomain>.workers.dev/api/auth/callback` (your
-   workers.dev subdomain is shown under Workers & Pages in the Cloudflare dashboard). Then copy the
-   Client ID and Client Secret. The redirect must match the address people use exactly.
-3. **First deploy.** Wrangler won't create a new Worker without its required secrets, so pass them once
+2. **Pick the address.** Put a hostname on one of your Cloudflare domains into `routes` in
+   `wrangler.jsonc`; the deploy creates its DNS record. Without a domain, remove `routes` and set
+   `workers_dev` to `true`: the site then runs at `https://stellaris-lottery.<your-subdomain>.workers.dev`
+   (your workers.dev subdomain is shown under Workers & Pages in the Cloudflare dashboard).
+3. **Create a Discord application** at <https://discord.com/developers/applications>. Under **OAuth2**,
+   add the redirect `https://<your address>/api/auth/callback`, then copy the Client ID and Client
+   Secret. The redirect must match the address people use exactly.
+4. **First deploy.** Wrangler won't create a new Worker without its required secrets, so pass them once
    from a file and delete the file afterwards:
    ```sh
    # .secrets.env holds two lines: DISCORD_CLIENT_ID=... and DISCORD_CLIENT_SECRET=...

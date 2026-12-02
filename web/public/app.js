@@ -179,9 +179,151 @@ function timeline(s) {
 }
 
 function settingsSummary(s) {
-  const { optionsPerPlayer: n, gestaltMin: min, gestaltMax: max } = s.settings;
+  const { optionsPerPlayer: n, gestaltMin: min, gestaltMax: max, ethics, excludedOrigins } = s.settings;
   const gestalt = max === 0 ? "no Gestalt slots" : min === max ? `${min} Gestalt slot${min === 1 ? "" : "s"}` : `${min}–${max} Gestalt slots`;
-  return `${s.rulesetLabel} · ${n} ethic option${n === 1 ? "" : "s"} per player · ${gestalt}`;
+  const parts = [s.rulesetLabel, `${n} ethic option${n === 1 ? "" : "s"} per player`, gestalt];
+  const rules = META?.rulesets.find((r) => r.id === s.settings.ruleset);
+  if (ethics) parts.push(rules ? `${ethics.length} of ${rulesetEthics(rules).length} ethics` : `${ethics.length} ethics`);
+  if (excludedOrigins.length) parts.push(`${excludedOrigins.length} origin${excludedOrigins.length === 1 ? "" : "s"} left out`);
+  return parts.join(" · ");
+}
+
+/** For everyone: which ethics and origins the host limited the draft to. Nothing when it drafts everything. */
+function draftRules(s) {
+  const { ethics, excludedOrigins } = s.settings;
+  if (!ethics && excludedOrigins.length === 0) return null;
+  return h("details", { class: "draft-rules" },
+    h("summary", {}, "What's in the draft"),
+    ethics
+      ? [h("p", { class: "small muted" }, "Ethic combinations are built only from:"), h("div", { class: "chips" }, ethics.map(ethicChip))]
+      : h("p", { class: "small muted" }, "All ethics are in."),
+    excludedOrigins.length
+      ? [h("p", { class: "small muted" }, "Origins left out:"), h("p", { class: "small" }, excludedOrigins.join(", "))]
+      : h("p", { class: "small muted" }, "All origins are in."));
+}
+
+let META = null;
+async function loadMeta() {
+  META ??= await api("/meta");
+  return META;
+}
+
+/** Every single ethic of a ruleset, in the order the server uses: per axis, fanatic and regular of each side. */
+function rulesetEthics(rules) {
+  return rules.axes.flatMap((a) => [`Fanatic ${a.pos}`, a.pos, a.neg, `Fanatic ${a.neg}`]);
+}
+
+/** How many legal combinations (each spending the ruleset's ethic points) use only allowed ethics. */
+function countCombos(rules, allowed) {
+  let count = 0;
+  const walk = (axis, left) => {
+    if (axis === rules.axes.length) {
+      if (left === 0) count++;
+      return;
+    }
+    const a = rules.axes[axis];
+    for (const v of [-2, -1, 0, 1, 2]) {
+      if (Math.abs(v) > left) continue;
+      if (v !== 0) {
+        const side = v > 0 ? a.pos : a.neg;
+        if (!allowed.has(Math.abs(v) === 2 ? `Fanatic ${side}` : side)) continue;
+      }
+      walk(axis + 1, left - Math.abs(v));
+    }
+  };
+  walk(0, rules.ethicPoints);
+  return count;
+}
+
+/**
+ * Pick which ethics and origins a session drafts. `options()` reads the current
+ * ethic options per player, for the "room for N players" note. Call refresh()
+ * when that changes and setRuleset() when the ruleset does.
+ */
+function draftPicker(settings, { disabled = false, options }) {
+  let rules = META.rulesets.find((r) => r.id === settings.ruleset);
+  const allowed = new Set(settings.ethics ?? rulesetEthics(rules));
+  const excluded = new Set(settings.excludedOrigins);
+
+  const ethicsSummary = h("summary", {});
+  const ethicsGrid = h("div", { class: "ethic-axes" });
+  const comboNote = h("p", { class: "hint" });
+  const originsSummary = h("summary", {});
+  const toggleAll = (set, names, on) => {
+    for (const n of names) on ? set.add(n) : set.delete(n);
+    build();
+  };
+  const ethicButtons = h("div", { class: "button-row" },
+    h("button", { type: "button", class: "btn btn-small", disabled, onclick: () => toggleAll(allowed, rulesetEthics(rules), true) }, "All ethics"),
+    h("button", { type: "button", class: "btn btn-small", disabled, onclick: () => toggleAll(allowed, rulesetEthics(rules), false) }, "None"));
+  const originNames = [...META.origins].sort((a, b) => a.localeCompare(b));
+  const originList = h("div", { class: "origin-checks" });
+  const originButtons = h("div", { class: "button-row" },
+    h("button", { type: "button", class: "btn btn-small", disabled, onclick: () => toggleAll(excluded, originNames, false) }, "All origins"),
+    h("button", { type: "button", class: "btn btn-small", disabled, onclick: () => toggleAll(excluded, originNames, true) }, "None"));
+
+  const ethicToggle = (name) =>
+    h("label", { class: "ethic-toggle", title: name },
+      h("input", {
+        type: "checkbox", checked: allowed.has(name), disabled, "aria-label": name,
+        onchange: (e) => { e.target.checked ? allowed.add(name) : allowed.delete(name); refresh(); },
+      }),
+      ethicChip(name));
+
+  function build() {
+    ethicsGrid.replaceChildren(...rules.axes.map((a) =>
+      h("div", { class: "ethic-axis" }, [`Fanatic ${a.pos}`, a.pos, a.neg, `Fanatic ${a.neg}`].map(ethicToggle))));
+    originList.replaceChildren(...originNames.map((name) =>
+      h("label", { class: "check origin-check" },
+        h("input", {
+          type: "checkbox", checked: !excluded.has(name), disabled,
+          onchange: (e) => { e.target.checked ? excluded.delete(name) : excluded.add(name); refresh(); },
+        }),
+        name)));
+    refresh();
+  }
+
+  function refresh() {
+    const total = rulesetEthics(rules).length;
+    const picked = rulesetEthics(rules).filter((e) => allowed.has(e)).length;
+    ethicsSummary.textContent = picked === total ? `Ethics: all ${total} in the draft` : `Ethics: ${picked} of ${total} in the draft`;
+    const combos = countCombos(rules, allowed);
+    const n = Math.max(1, Number(options()) || 1);
+    const room = Math.min(META.maxPlayers, Math.floor(combos / n));
+    comboNote.className = room === 0 ? "hint hint-warn" : "hint";
+    comboNote.textContent = room === 0
+      ? `These ethics make ${combos === 0 ? "no" : `only ${combos}`} legal combination${combos === 1 ? "" : "s"} of ${rules.ethicPoints} ethic points, not enough for ${n} option${n === 1 ? "" : "s"} per player.`
+      : `${combos} legal combination${combos === 1 ? "" : "s"} of ${rules.ethicPoints} ethic points: room for up to ${room} player${room === 1 ? "" : "s"} with ${n} option${n === 1 ? "" : "s"} each.`;
+    const out = originNames.filter((o) => excluded.has(o)).length;
+    originsSummary.textContent = out === 0 ? `Origins: all ${originNames.length} in the draft` : `Origins: ${originNames.length - out} of ${originNames.length} in the draft`;
+  }
+
+  build();
+  const filtered = settings.ethics !== null || settings.excludedOrigins.length > 0;
+  return {
+    element: h("div", { class: "draft-picker" },
+      h("details", { class: "advanced", open: filtered && settings.ethics !== null }, ethicsSummary,
+        disabled
+          ? null
+          : [h("p", { class: "hint" }, "Click an ethic to take it out of the draft or put it back; fanatic and regular count separately. A combination is drafted only if all its ethics are in."),
+            ethicButtons],
+        ethicsGrid, comboNote),
+      h("details", { class: "advanced", open: settings.excludedOrigins.length > 0 }, originsSummary,
+        h("p", { class: "hint" }, "Untick an origin to leave it out of the draft."), disabled ? null : originButtons, originList)),
+    refresh,
+    setRuleset(id) {
+      const wasAll = rulesetEthics(rules).every((e) => allowed.has(e));
+      rules = META.rulesets.find((r) => r.id === id);
+      // Keep the ticks for ethics both rulesets share; the new ruleset's own ethics start ticked.
+      for (const e of rulesetEthics(rules)) if (wasAll || !META.rulesets.some((r) => r.id !== id && rulesetEthics(r).includes(e))) allowed.add(e);
+      build();
+    },
+    value() {
+      const all = rulesetEthics(rules);
+      const ethics = all.filter((e) => allowed.has(e));
+      return { ethics: ethics.length === all.length ? null : ethics, excludedOrigins: originNames.filter((o) => excluded.has(o)) };
+    },
+  };
 }
 
 /** Two number inputs for the Gestalt range; equal values mean an exact count. */
@@ -276,7 +418,7 @@ async function homeView() {
   const loginProblem = LOGIN_MESSAGES[params.get("login")];
   if (params.has("login")) history.replaceState(null, "", "/");
 
-  const [me, meta] = await Promise.all([api("/me"), api("/meta")]);
+  const [me, meta] = await Promise.all([api("/me"), loadMeta()]);
   renderAccount(me.user);
 
   const hero = h("section", { class: "hero" },
@@ -318,6 +460,10 @@ function createForm(me, meta) {
     h("input", { type: "datetime-local", name: "leftoverAt", value: toLocalInput(defaultDraw.getTime() + 3 * 86400000) }));
   leftoverOn.addEventListener("change", () => (leftoverField.hidden = !leftoverOn.checked));
 
+  const optionsInput = h("input", { type: "number", name: "optionsPerPlayer", min: 1, max: meta.maxOptions, value: "3" });
+  const picker = draftPicker({ ruleset: meta.rulesets[0].id, ethics: null, excludedOrigins: [] }, { options: () => optionsInput.value });
+  optionsInput.addEventListener("input", () => picker.refresh());
+
   const form = h("form", { class: "card form", novalidate: true },
     h("div", { class: "card-head" },
       h("h2", {}, "Open a new session"),
@@ -338,11 +484,12 @@ function createForm(me, meta) {
         h("summary", {}, "Lottery settings"),
         h("div", { class: "grid" },
           h("label", { class: "field" }, "Ruleset",
-            h("select", { name: "ruleset" }, meta.rulesets.map((r) => h("option", { value: r.id }, r.label)))),
-          h("label", { class: "field" }, "Ethic options per player",
-            h("input", { type: "number", name: "optionsPerPlayer", min: 1, max: meta.maxOptions, value: "3" })),
+            h("select", { name: "ruleset", onchange: (e) => picker.setRuleset(e.target.value) },
+              meta.rulesets.map((r) => h("option", { value: r.id }, r.label)))),
+          h("label", { class: "field" }, "Ethic options per player", optionsInput),
           gestaltRange(0, 1, false)),
-        h("p", { class: "hint" }, GESTALT_HINT, " 0 to 1 is the script's coin flip.")),
+        h("p", { class: "hint" }, GESTALT_HINT, " 0 to 1 is the script's coin flip."),
+        picker.element),
       h("button", { type: "submit", class: "btn btn-primary" }, "Create session")),
   );
 
@@ -358,6 +505,7 @@ function createForm(me, meta) {
       optionsPerPlayer: Number(data.get("optionsPerPlayer")),
       gestaltMin: Number(data.get("gestaltMin")),
       gestaltMax: Number(data.get("gestaltMax")),
+      ...picker.value(),
     };
     try {
       formError(form, null);
@@ -394,7 +542,7 @@ function sessionLists(me) {
 // ------------------------------------------------------------------ session page
 
 async function sessionView(id) {
-  const [me, data] = await Promise.all([api("/me"), api(`/sessions/${encodeURIComponent(id)}`)]);
+  const [me, data] = await Promise.all([api("/me"), api(`/sessions/${encodeURIComponent(id)}`), loadMeta()]);
   renderAccount(me.user);
   renderSession(data);
 }
@@ -412,6 +560,7 @@ function renderSession({ session: s, viewer, players }) {
         h("h1", {}, s.name)),
       statusPill(statusOf(s))),
     h("p", { class: "muted" }, settingsSummary(s)),
+    isHost && !s.drawn ? null : draftRules(s), // before the draw the host sees it in the settings form
     viewer ? playerSection(s, viewer, call) : signInCard(s),
     isHost && s.open ? inviteCard(s) : null,
     s.pool && viewer ? poolCard(s) : null,
@@ -651,6 +800,12 @@ function hostSettings(s, call) {
   const leftoverField = h("label", { class: "field", hidden: s.leftoverAt === null }, "Leftover draw (late sign-ups close)", leftoverInput);
   leftoverOn.addEventListener("change", () => (leftoverField.hidden = !leftoverOn.checked));
 
+  const optionsInput = h("input", {
+    type: "number", name: "optionsPerPlayer", min: 1, max: META.maxOptions, value: String(s.settings.optionsPerPlayer), disabled: locked,
+  });
+  const picker = draftPicker(s.settings, { disabled: locked, options: () => optionsInput.value });
+  optionsInput.addEventListener("input", () => picker.refresh());
+
   const form = h("form", { class: "card form", novalidate: true },
     h("h2", {}, "Session settings"),
     locked ? h("p", { class: "hint" }, "The first draw is done, so the draw date and the lottery settings are fixed.") : null,
@@ -664,12 +819,12 @@ function hostSettings(s, call) {
     leftoverField,
     h("div", { class: "grid" },
       h("label", { class: "field" }, "Ruleset",
-        h("select", { name: "ruleset", disabled: locked, value: s.settings.ruleset },
-          h("option", { value: "vanilla" }, "Vanilla"), h("option", { value: "evolved" }, "Stellaris Evolved (mod)"))),
-      h("label", { class: "field" }, "Ethic options per player",
-        h("input", { type: "number", name: "optionsPerPlayer", min: 1, max: 6, value: String(s.settings.optionsPerPlayer), disabled: locked })),
+        h("select", { name: "ruleset", disabled: locked, value: s.settings.ruleset, onchange: (e) => picker.setRuleset(e.target.value) },
+          META.rulesets.map((r) => h("option", { value: r.id }, r.label)))),
+      h("label", { class: "field" }, "Ethic options per player", optionsInput),
       gestaltRange(s.settings.gestaltMin, s.settings.gestaltMax, locked)),
     locked ? null : h("p", { class: "hint" }, GESTALT_HINT),
+    picker.element,
     h("button", { type: "submit", class: "btn btn-primary" }, "Save changes"),
   );
   form.addEventListener("submit", async (e) => {
@@ -691,6 +846,7 @@ function hostSettings(s, call) {
       body.optionsPerPlayer = Number(data.get("optionsPerPlayer"));
       body.gestaltMin = Number(data.get("gestaltMin"));
       body.gestaltMax = Number(data.get("gestaltMax"));
+      Object.assign(body, picker.value());
       if (body.revealAt !== undefined && body.revealAt < body.drawAt) body.revealAt = body.drawAt;
     }
     try {

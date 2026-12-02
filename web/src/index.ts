@@ -28,14 +28,17 @@
 //   POST   /api/sessions/:id/pick                lock in an ethic option and an origin
 //   DELETE /api/sessions/:id/players/:userId     leave, host removes someone, or host forfeits a lot
 import { avatarUrl, callback, currentUser, login, logout, type User } from "./auth.ts";
-import { RULESETS, type RulesetId } from "./data.ts";
+import { ORIGINS, RULESETS, type Ruleset, type RulesetId } from "./data.ts";
 import { HttpError, assertSameOrigin, json, log, randomId, readJson } from "./http.ts";
 import {
   countGestalts,
   dealFromPool,
+  draftCombos,
   firstPool,
   leftoverPool,
+  MAX_PLAYERS,
   maxPlayers,
+  rulesetEthics,
   type Holding,
   type Lot,
   type Settings,
@@ -57,6 +60,8 @@ interface SessionRow {
   options_per_player: number;
   gestalt_min: number;
   gestalt_max: number;
+  ethics: string | null; // JSON
+  excluded_origins: string | null; // JSON
   drawn_at: number | null;
   leftover_drawn_at: number | null;
   gestalt_count: number | null; // Gestalt options the first draw put in play
@@ -178,7 +183,10 @@ const isRevealed = (s: SessionRow, now: number) => s.drawn_at !== null && now >=
 
 function meta(env: Env): Response {
   return json({
-    rulesets: Object.entries(RULESETS).map(([id, r]) => ({ id, label: r.label })),
+    // Axes and points let the page count the combinations an ethics filter leaves while the host edits it.
+    rulesets: Object.entries(RULESETS).map(([id, r]) => ({ id, label: r.label, axes: r.axes, ethicPoints: r.ethicPoints })),
+    origins: Object.keys(ORIGINS),
+    maxPlayers: MAX_PLAYERS,
     maxOptions: MAX_OPTIONS,
     maxOpenSessions: openSessionLimit(env),
   });
@@ -228,7 +236,14 @@ async function createSession(ctx: Ctx, body: Record<string, unknown>): Promise<R
   const { db, now } = ctx;
   const user = requireUser(ctx);
   const name = cleanText(body.name, "Session name", 80);
-  const settings = readSettings(body, { ruleset: "vanilla", optionsPerPlayer: 3, gestaltMin: 0, gestaltMax: 1 });
+  const settings = readSettings(body, {
+    ruleset: "vanilla",
+    optionsPerPlayer: 3,
+    gestaltMin: 0,
+    gestaltMax: 1,
+    ethics: null,
+    excludedOrigins: [],
+  });
   const drawAt = readTime(body.drawAt, "Draw date");
   const revealAt = body.revealAt === undefined || body.revealAt === null ? drawAt : readTime(body.revealAt, "Reveal date");
   const leftoverAt = body.leftoverAt === undefined || body.leftoverAt === null ? null : readTime(body.leftoverAt, "Leftover draw date");
@@ -239,12 +254,13 @@ async function createSession(ctx: Ctx, body: Record<string, unknown>): Promise<R
   // The limit check and the insert are one statement, so two quick clicks can't both squeeze in.
   const result = await db
     .prepare(
-      `INSERT INTO sessions (id, host_id, name, draw_at, reveal_at, leftover_at, ruleset, options_per_player, gestalt_min, gestalt_max, created_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
-       WHERE (SELECT COUNT(*) FROM sessions WHERE host_id = ?2 AND ${signupsOpenSql("?11")}) < ?12`,
+      `INSERT INTO sessions (id, host_id, name, draw_at, reveal_at, leftover_at, ruleset, options_per_player,
+         gestalt_min, gestalt_max, ethics, excluded_origins, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+       WHERE (SELECT COUNT(*) FROM sessions WHERE host_id = ?2 AND ${signupsOpenSql("?13")}) < ?14`,
     )
     .bind(id, user.id, name, drawAt, revealAt, leftoverAt, settings.ruleset, settings.optionsPerPlayer,
-      settings.gestaltMin, settings.gestaltMax, now, limit)
+      settings.gestaltMin, settings.gestaltMax, ...filterColumns(settings), now, limit)
     .run();
   if (result.meta.changes === 0)
     throw new HttpError(
@@ -435,16 +451,17 @@ async function updateSession(ctx: Ctx, session: SessionRow, body: Record<string,
     checkDates(drawAt, revealAt, leftoverIn, now);
     const count = (await listPlayers(db, session.id)).length;
     const limit = maxPlayers(settings);
-    if (count > limit) throw new HttpError(409, `With these settings only ${limit} players fit, but ${count} have joined.`);
+    if (count > limit)
+      throw new HttpError(409, `With these settings only ${limit} player${limit === 1 ? "" : "s"} fit, but ${count} have joined.`);
 
     const result = await db
       .prepare(
         `UPDATE sessions SET name = ?, draw_at = ?, reveal_at = ?, leftover_at = ?, ruleset = ?, options_per_player = ?,
-           gestalt_min = ?, gestalt_max = ?
+           gestalt_min = ?, gestalt_max = ?, ethics = ?, excluded_origins = ?
          WHERE id = ? AND drawn_at IS NULL`,
       )
       .bind(name, drawAt, revealAt, leftoverIn, settings.ruleset, settings.optionsPerPlayer,
-        settings.gestaltMin, settings.gestaltMax, session.id)
+        settings.gestaltMin, settings.gestaltMax, ...filterColumns(settings), session.id)
       .run();
     if (result.meta.changes === 0) throw new HttpError(409, "The lots were drawn in the meantime. Reload the page.");
     return sessionResponse(ctx, await findSession(db, session.id));
@@ -454,7 +471,7 @@ async function updateSession(ctx: Ctx, session: SessionRow, body: Record<string,
   const settings = settingsOf(session);
   const fixed: Record<string, unknown> = { drawAt: session.draw_at, ...settings };
   for (const key of Object.keys(fixed)) {
-    if (body[key] !== undefined && body[key] !== fixed[key])
+    if (body[key] !== undefined && JSON.stringify(body[key]) !== JSON.stringify(fixed[key]))
       throw new HttpError(409, "The lots have been drawn, so the draw date and lottery settings are fixed.");
   }
 
@@ -677,7 +694,22 @@ async function listPlayers(db: D1Database, sessionId: string): Promise<PlayerRow
 }
 
 function settingsOf(s: SessionRow): Settings {
-  return { ruleset: s.ruleset as RulesetId, optionsPerPlayer: s.options_per_player, gestaltMin: s.gestalt_min, gestaltMax: s.gestalt_max };
+  return {
+    ruleset: s.ruleset as RulesetId,
+    optionsPerPlayer: s.options_per_player,
+    gestaltMin: s.gestalt_min,
+    gestaltMax: s.gestalt_max,
+    ethics: s.ethics === null ? null : (JSON.parse(s.ethics) as string[]),
+    excludedOrigins: s.excluded_origins === null ? [] : (JSON.parse(s.excluded_origins) as string[]),
+  };
+}
+
+/** The ethics and excluded_origins column values; NULL when nothing is filtered. */
+function filterColumns(settings: Settings): [string | null, string | null] {
+  return [
+    settings.ethics === null ? null : JSON.stringify(settings.ethics),
+    settings.excludedOrigins.length === 0 ? null : JSON.stringify(settings.excludedOrigins),
+  ];
 }
 
 function publicUser(u: User) {
@@ -715,13 +747,55 @@ function readSettings(body: Record<string, unknown>, base: Settings): Settings {
   const options = body.optionsPerPlayer ?? base.optionsPerPlayer;
   if (typeof options !== "number" || !Number.isInteger(options) || options < 1 || options > MAX_OPTIONS)
     throw new HttpError(400, `Ethic options per player must be between 1 and ${MAX_OPTIONS}.`);
+  const rules = RULESETS[ruleset as RulesetId];
+
+  // A ruleset change without a new ethics list drafts all of the new ruleset's ethics.
+  const ethics = readEthics(body.ethics !== undefined ? body.ethics : ruleset === base.ruleset ? base.ethics : null, rules);
+  const excludedOrigins = readExcludedOrigins(body.excludedOrigins ?? base.excludedOrigins);
+  const combos = draftCombos({ ruleset: ruleset as RulesetId, ethics }).length;
+  if (combos < options)
+    throw new HttpError(
+      400,
+      `The ethics you picked make ${combos === 0 ? "no" : `only ${combos}`} legal combination${combos === 1 ? "" : "s"} ` +
+        `(${rules.ethicPoints} ethic points each), but every player needs ${options}. Allow more ethics, or give players fewer options.`,
+    );
+
   const gestaltMin = body.gestaltMin ?? base.gestaltMin;
   const gestaltMax = body.gestaltMax ?? base.gestaltMax;
-  const limit = maxPlayers({ ruleset: ruleset as RulesetId, optionsPerPlayer: options });
+  const limit = maxPlayers({ ruleset: ruleset as RulesetId, optionsPerPlayer: options, ethics });
   for (const value of [gestaltMin, gestaltMax]) {
     if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > limit)
       throw new HttpError(400, `Gestalt slots must be whole numbers from 0 to ${limit} (the player limit with these settings).`);
   }
   if ((gestaltMin as number) > (gestaltMax as number)) throw new HttpError(400, "The fewest Gestalt slots can't be more than the most.");
-  return { ruleset: ruleset as RulesetId, optionsPerPlayer: options, gestaltMin: gestaltMin as number, gestaltMax: gestaltMax as number };
+  return {
+    ruleset: ruleset as RulesetId,
+    optionsPerPlayer: options,
+    gestaltMin: gestaltMin as number,
+    gestaltMax: gestaltMax as number,
+    ethics,
+    excludedOrigins,
+  };
+}
+
+/** The allowed ethics in the ruleset's order, or null when that's all of them. */
+function readEthics(value: unknown, rules: Ruleset): string[] | null {
+  if (value === null) return null;
+  const all = rulesetEthics(rules);
+  if (!Array.isArray(value) || value.length > all.length * 2 || value.some((e) => typeof e !== "string"))
+    throw new HttpError(400, "The ethics to draft must be a list of ethic names.");
+  const unknown = value.find((e) => !all.includes(e));
+  if (unknown !== undefined) throw new HttpError(400, `${unknown} isn't an ethic in this ruleset.`);
+  const allowed = all.filter((e) => value.includes(e));
+  return allowed.length === all.length ? null : allowed;
+}
+
+/** The excluded origins in the game data's order. */
+function readExcludedOrigins(value: unknown): string[] {
+  const all = Object.keys(ORIGINS);
+  if (!Array.isArray(value) || value.length > all.length * 2 || value.some((o) => typeof o !== "string"))
+    throw new HttpError(400, "The excluded origins must be a list of origin names.");
+  const unknown = value.find((o) => !all.includes(o));
+  if (unknown !== undefined) throw new HttpError(400, `${unknown} isn't a known origin.`);
+  return all.filter((o) => value.includes(o));
 }

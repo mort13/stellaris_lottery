@@ -214,6 +214,29 @@ input[type="datetime-local"] { color-scheme: dark; }
 .advanced summary { cursor: pointer; color: var(--muted); }
 .advanced[open] summary { margin-bottom: 12px; }
 
+/* Ethics and origins pickers */
+.draft-picker { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.draft-picker .advanced { border-style: solid; border-color: var(--border); }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ethic-axes { display: flex; flex-direction: column; gap: 8px; }
+.ethic-axis { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+/* The chip is the toggle; the checkbox stays for keyboards and screen readers. */
+.ethic-toggle { position: relative; display: inline-flex; cursor: pointer; }
+.ethic-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.ethic-toggle:hover .chip { filter: brightness(1.25); }
+.ethic-toggle:has(input:focus-visible) .chip { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ethic-toggle:has(input:not(:checked)) .chip { opacity: 0.35; text-decoration: line-through; }
+.ethic-toggle:has(input:disabled) { cursor: default; }
+.ethic-toggle:has(input:disabled):hover .chip { filter: none; }
+.origin-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 14px; }
+.origin-check { font-size: 0.9rem; }
+.origin-check input { width: 16px; height: 16px; }
+.origin-check:has(input:not(:checked)) { color: var(--muted); text-decoration: line-through; }
+.hint-warn { color: var(--danger); }
+.draft-rules { margin-top: -8px; }
+.draft-rules summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.draft-rules p { margin: 10px 0 6px; }
+
 .form-error { color: var(--danger); margin: 0; }
 
 .btn {
