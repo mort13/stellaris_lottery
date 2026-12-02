@@ -1,0 +1,11 @@
+# Copy to .dev.vars for `npm run dev`.
+
+# Option A: sign in through the fake Discord in scripts/fake-discord.mjs (run `npm run fake-discord`).
+DISCORD_CLIENT_ID=local-test-client
+DISCORD_CLIENT_SECRET=local-test-secret
+DISCORD_BASE_URL=http://localhost:8788
+
+# Option B: your real Discord application. Add http://localhost:8787/api/auth/callback
+# as a redirect in its OAuth2 settings, then delete DISCORD_BASE_URL above.
+# DISCORD_CLIENT_ID=...
+# DISCORD_CLIENT_SECRET=...

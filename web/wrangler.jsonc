@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stellaris-lottery",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-02",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Served only at https://stellaris.scanlake.rocks: no workers.dev address and no per-version
+  // preview URLs, because Discord only accepts the redirect addresses registered for the app.
+  "routes": [{ "pattern": "stellaris.scanlake.rocks", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  // Without this, `wrangler dev` hands the Worker the live address as the request URL, and local
+  // sign-in and form posts break. Keep it in step with the port `npm run dev` uses.
+  "dev": { "host": "localhost:8787" },
+
+  // The pages in public/ are one small single-page app. Unknown paths such as
+  // /s/<id>, /me and /host fall back to index.html; /api/* goes to the Worker.
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "stellaris-lottery",
+      "database_id": "e0209fa6-4319-4b96-bcc5-6cfd2b4c290c",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "vars": {
+    // How many sessions one Discord account can host that haven't been drawn yet.
+    "MAX_OPEN_SESSIONS": "10",
+    // Only changed in .dev.vars, to point local development at scripts/fake-discord.mjs.
+    "DISCORD_BASE_URL": "https://discord.com"
+  },
+
+  // The Discord application's OAuth2 credentials. Set them with
+  // `npx wrangler secret put DISCORD_CLIENT_ID` (and _SECRET); locally they go in .dev.vars.
+  "secrets": {
+    "required": ["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET"]
+  },
+
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 }
+  }
+}
