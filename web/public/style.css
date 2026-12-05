@@ -249,6 +249,8 @@ strong { color: #d6ffe0; }
 .check { display: flex; align-items: center; gap: 10px; font-size: 0.92rem; color: var(--text); cursor: pointer; }
 .check input { width: 17px; height: 17px; accent-color: var(--bright); }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+/* Side by side, a label that wraps would push its input below its neighbours': keep the inputs on one line. */
+.grid > .field > :last-child { margin-top: auto; }
 .range { display: flex; align-items: center; gap: 10px; }
 .range input { width: 5.5em; }
 
