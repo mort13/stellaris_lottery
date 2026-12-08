@@ -5,6 +5,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	MAX_OPEN_SESSIONS: "10";
 	DISCORD_BASE_URL: "https://discord.com";
+	LOGIN_COOKIE_DOMAIN: "scanlake.rocks";
 	DISCORD_CLIENT_ID: string;
 	DISCORD_CLIENT_SECRET: string;
 }
@@ -19,7 +20,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "MAX_OPEN_SESSIONS" | "DISCORD_BASE_URL" | "DISCORD_CLIENT_ID" | "DISCORD_CLIENT_SECRET">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "MAX_OPEN_SESSIONS" | "DISCORD_BASE_URL" | "LOGIN_COOKIE_DOMAIN" | "DISCORD_CLIENT_ID" | "DISCORD_CLIENT_SECRET">> {}
 }
 declare module "*.txt" {
 	const value: string;

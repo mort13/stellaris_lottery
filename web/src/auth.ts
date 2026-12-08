@@ -7,9 +7,15 @@
 // After the callback, the browser holds a random login token in an HttpOnly
 // cookie; D1 stores only its hash. The Discord access token is used once to read
 // the user's id and name, then dropped.
+//
+// The login cookie belongs to LOGIN_COOKIE_DOMAIN, so it works on both addresses
+// (stellaris and stellarris): signing in or out on one does it on both.
 import { HttpError, clearCookie, getCookie, log, randomToken, redirect, secretsEqual, setCookie, sha256 } from "./http.ts";
 
-const LOGIN_COOKIE = "sl_login";
+const LOGIN_COOKIE = "sl_auth";
+// Logins from before the two addresses shared one: the cookie stayed on the address that set it.
+// The first request that brings one moves the login into LOGIN_COOKIE.
+const OLD_LOGIN_COOKIE = "sl_login";
 const STATE_COOKIE = "sl_oauth";
 const LOGIN_TTL_S = 30 * 24 * 60 * 60;
 const STATE_TTL_S = 10 * 60;
@@ -29,6 +35,16 @@ interface DiscordUser {
 }
 
 const callbackUrl = (url: URL) => `${url.origin}/api/auth/callback`;
+
+/** The domain the login cookie is shared under, when this address is part of it; otherwise (localhost) null. */
+export function loginCookieDomain(hostname: string, configured: string | undefined): string | null {
+  const domain = configured?.trim().toLowerCase();
+  if (!domain) return null;
+  return hostname === domain || hostname.endsWith(`.${domain}`) ? domain : null;
+}
+
+const loginCookie = (token: string, maxAgeSeconds: number, url: URL, env: Env) =>
+  setCookie(LOGIN_COOKIE, token, maxAgeSeconds, "/", loginCookieDomain(url.hostname, env.LOGIN_COOKIE_DOMAIN));
 
 /** Only same-site paths, so the login can't be used to bounce people to other sites. */
 function safeReturnPath(value: string | null): string {
@@ -98,7 +114,7 @@ export async function callback(request: Request, url: URL, env: Env, db: D1Datab
     db.prepare("DELETE FROM logins WHERE expires_at < ?").bind(now),
   ]);
   log("signed in", { user: discordUser.id });
-  return redirect(returnTo, [clearState, setCookie(LOGIN_COOKIE, token, LOGIN_TTL_S)]);
+  return redirect(returnTo, [clearState, loginCookie(token, LOGIN_TTL_S, url, env), clearCookie(OLD_LOGIN_COOKIE)]);
 }
 
 async function fetchDiscordUser(code: string, url: URL, env: Env): Promise<DiscordUser> {
@@ -124,25 +140,40 @@ async function fetchDiscordUser(code: string, url: URL, env: Env): Promise<Disco
   return user;
 }
 
-export async function logout(request: Request, db: D1Database): Promise<Response> {
-  const token = getCookie(request, LOGIN_COOKIE);
-  if (token) await db.prepare("DELETE FROM logins WHERE token_hash = ?").bind(await sha256(token)).run();
-  return new Response(JSON.stringify({ ok: true }), {
-    headers: { "content-type": "application/json", "cache-control": "no-store", "set-cookie": clearCookie(LOGIN_COOKIE) },
-  });
+const isToken = (value: string | null): value is string => value !== null && /^[A-Za-z0-9_-]{16,128}$/.test(value);
+
+/** Signs out on both addresses: the cookie is shared, and its token stops working. */
+export async function logout(request: Request, url: URL, env: Env, db: D1Database): Promise<Response> {
+  const tokens = [getCookie(request, LOGIN_COOKIE), getCookie(request, OLD_LOGIN_COOKIE)].filter(isToken);
+  for (const token of tokens) await db.prepare("DELETE FROM logins WHERE token_hash = ?").bind(await sha256(token)).run();
+  const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
+  headers.append("set-cookie", loginCookie("", 0, url, env));
+  headers.append("set-cookie", clearCookie(OLD_LOGIN_COOKIE));
+  return new Response(JSON.stringify({ ok: true }), { headers });
 }
 
-/** The signed-in user, or null. */
-export async function currentUser(request: Request, db: D1Database, now: number): Promise<User | null> {
-  const token = getCookie(request, LOGIN_COOKIE);
-  if (!token || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) return null;
-  return db
-    .prepare(
-      `SELECT u.id, u.username, u.display_name, u.avatar FROM logins l JOIN users u ON u.id = l.user_id
-       WHERE l.token_hash = ? AND l.expires_at > ?`,
-    )
-    .bind(await sha256(token), now)
-    .first<User>();
+/**
+ * The signed-in user, or null, and cookies to send back with the answer: a login that still
+ * sits in the old per-address cookie moves into the shared one, so it works on both addresses.
+ */
+export async function currentLogin(request: Request, url: URL, env: Env, db: D1Database, now: number): Promise<{ user: User | null; cookies: string[] }> {
+  const shared = getCookie(request, LOGIN_COOKIE);
+  const old = getCookie(request, OLD_LOGIN_COOKIE);
+  const cookies = old === null ? [] : [clearCookie(OLD_LOGIN_COOKIE)];
+  for (const token of [shared, old]) {
+    if (!isToken(token)) continue;
+    const row = await db
+      .prepare(
+        `SELECT u.id, u.username, u.display_name, u.avatar, l.expires_at FROM logins l JOIN users u ON u.id = l.user_id
+         WHERE l.token_hash = ? AND l.expires_at > ?`,
+      )
+      .bind(await sha256(token), now)
+      .first<User & { expires_at: number }>();
+    if (!row) continue;
+    if (token === old && token !== shared) cookies.push(loginCookie(token, Math.floor((row.expires_at - now) / 1000), url, env));
+    return { user: { id: row.id, username: row.username, display_name: row.display_name, avatar: row.avatar }, cookies };
+  }
+  return { user: null, cookies };
 }
 
 export function avatarUrl(userId: string, avatar: string | null): string | null {

@@ -63,11 +63,12 @@ export function getCookie(request: Request, name: string): string | null {
   return null;
 }
 
-export function setCookie(name: string, value: string, maxAgeSeconds: number, path = "/"): string {
-  return `${name}=${value}; Path=${path}; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=Lax`;
+/** Without `domain` the cookie stays on the address that set it; with one it goes to every address under it. */
+export function setCookie(name: string, value: string, maxAgeSeconds: number, path = "/", domain: string | null = null): string {
+  return `${name}=${value}; Path=${path};${domain ? ` Domain=${domain};` : ""} Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=Lax`;
 }
 
-export const clearCookie = (name: string, path = "/"): string => setCookie(name, "", 0, path);
+export const clearCookie = (name: string, path = "/", domain: string | null = null): string => setCookie(name, "", 0, path, domain);
 
 // ---------------------------------------------------------------- randomness and hashing
 

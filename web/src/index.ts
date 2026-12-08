@@ -27,7 +27,7 @@
 //   POST   /api/sessions/:id/players             join
 //   POST   /api/sessions/:id/pick                lock in an ethic option and an origin
 //   DELETE /api/sessions/:id/players/:userId     leave, host removes someone, or host forfeits a lot
-import { avatarUrl, callback, currentUser, login, logout, type User } from "./auth.ts";
+import { avatarUrl, callback, currentLogin, login, logout, type User } from "./auth.ts";
 import { ORIGINS, RULESETS, type Ruleset, type RulesetId } from "./data.ts";
 import { HttpError, assertSameOrigin, json, log, randomId, readJson } from "./http.ts";
 import {
@@ -110,7 +110,7 @@ export default {
 
 async function route(request: Request, url: URL, env: Env): Promise<Response> {
   const parts = url.pathname.replace(/\/+$/, "").split("/").slice(2); // drop "", "api"
-  const [a, b, c, d] = parts;
+  const [a, b] = parts;
   const depth = parts.length;
   const method = request.method;
   const db = env.DB;
@@ -120,12 +120,22 @@ async function route(request: Request, url: URL, env: Env): Promise<Response> {
   if (a === "auth" && depth === 2) {
     if (b === "login" && method === "GET") return login(url, env);
     if (b === "callback" && method === "GET") return callback(request, url, env, db);
-    if (b === "logout" && method === "POST") return logout(request, db);
+    if (b === "logout" && method === "POST") return logout(request, url, env, db);
   }
   if (a === "meta" && depth === 1 && method === "GET") return meta(env);
 
   const now = Date.now();
-  const ctx: Ctx = { db, env, now, user: await currentUser(request, db, now) };
+  const visitor = await currentLogin(request, url, env, db, now);
+  const response = await signedInRoute({ db, env, now, user: visitor.user }, request, method, parts);
+  for (const cookie of visitor.cookies) response.headers.append("set-cookie", cookie);
+  return response;
+}
+
+/** Routes that depend on who is signed in. */
+async function signedInRoute(ctx: Ctx, request: Request, method: string, parts: string[]): Promise<Response> {
+  const [a, b, c, d] = parts;
+  const depth = parts.length;
+  const db = ctx.db;
 
   if (a === "me" && depth === 1 && method === "GET") return me(ctx);
   if (a === "sessions") {

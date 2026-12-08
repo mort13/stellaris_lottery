@@ -10,7 +10,8 @@ It runs on Cloudflare Workers with a D1 database.
 
 - **Everyone signs in with Discord.** The site asks only for the `identify` scope: Discord id, name and
   avatar. The login is a random token in an HttpOnly cookie, kept for 30 days; the database stores only
-  its hash.
+  its hash. The cookie belongs to `scanlake.rocks` (`LOGIN_COOKIE_DOMAIN` in `wrangler.jsonc`), so it
+  works on both addresses below; every other site under that domain receives it too.
 - **Opening sessions:** one Discord account can host at most **10 open sessions**, meaning sessions that
   still take sign-ups: not drawn yet, or waiting for their leftover draw. Once a session's last draw has
   run, or the host deletes it, it no longer counts. Change the number with `MAX_OPEN_SESSIONS` in
@@ -35,6 +36,25 @@ It runs on Cloudflare Workers with a D1 database.
   their lot, never what's in it.
 
 Whoever has access to the Cloudflare account can still read every lot in the database.
+
+## Two looks, one site
+
+The same Worker and database answer at two addresses. <https://stellaris.scanlake.rocks> is the green
+terminal; <https://stellarris.scanlake.rocks> (double R, like the logo) is the loud blue **StellaRRis**
+theme. Sessions, players and invite links work on both: change the address of any page to switch.
+
+`public/theme.js` picks the look from the address before the page paints. The blue theme is
+`public/rr.css` (every rule under `html.rr`) plus `public/rr.js`, which app.js loads only on that
+address: the RR logo rebuilt in SVG with a turning gear, a canvas of rays, stars and big gears behind
+the page, sparks, shockwaves and lightning in front of it, a gear that follows the mouse, cards that
+lean towards it, buttons that pull towards it and headings whose letters dodge it. Everything turns
+faster the more you move the mouse. Up up down down left right left right B A. Reduced motion keeps
+the look and stops the motion; on touch screens the hover tricks are off.
+
+The login is shared too: signing in or out on one address does it on both. Logins from before the
+shared cookie move over the first time the site is opened on the address they were made on.
+Locally there's only one address: add `?theme=rr` to a URL to switch the tab to the blue theme,
+`?theme=green` to switch back.
 
 The lottery is the one in `../Stellaris_lottery`, ported to TypeScript in `src/lottery.ts`, with the game
 data in `src/data.ts`. Differences from the Python script:
@@ -72,7 +92,7 @@ data in `src/data.ts`. Differences from the Python script:
 | `src/index.ts` | API routes, the 10-session limit, both draws, lock-ins and forfeits |
 | `src/auth.ts` | Discord sign-in, login cookie |
 | `src/lottery.ts`, `src/data.ts` | the lottery and the game data |
-| `public/` | the single page front end |
+| `public/` | the single page front end; `theme.js`, `rr.css`, `rr.js` and `rr-*.svg` are the blue theme |
 | `migrations/` | D1 schema |
 | `scripts/fake-discord.mjs` | a stand-in for Discord, for local development |
 
@@ -94,8 +114,10 @@ your real Discord app locally instead, follow the comments in `.dev.vars.example
 
 ## Deploy to Cloudflare
 
-This copy runs at <https://stellaris.scanlake.rocks>, set in `routes` in `wrangler.jsonc`. After changes,
-run `npm run deploy`: it applies new migrations to the remote database, then deploys.
+This copy runs at <https://stellaris.scanlake.rocks> and, in the blue theme, <https://stellarris.scanlake.rocks>,
+both set in `routes` in `wrangler.jsonc`. After changes, run `npm run deploy`: it applies new migrations
+to the remote database, then deploys. Both addresses need their redirect in the Discord application
+(`https://stellaris.scanlake.rocks/api/auth/callback` and `https://stellarris.scanlake.rocks/api/auth/callback`).
 
 To set it up from scratch, for example on another Cloudflare account:
 

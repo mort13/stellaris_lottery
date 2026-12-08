@@ -1143,3 +1143,6 @@ async function route() {
 }
 
 route();
+
+// The blue RR theme (the stellarris address, see theme.js) brings its own moving parts.
+if (document.documentElement.classList.contains("rr")) import("./rr.js").catch((err) => console.error(err));
