@@ -13,6 +13,10 @@
 // The host can forfeit a player's lot after the first draw (for dropouts): the
 // player leaves and their whole lot goes back into the pool.
 //
+// Co-op: every player has a secret link to invite up to three partners, who share their
+// seat, lot and lock-in (see coop.ts). Partners take no seat and no lot of their
+// own, so the draws only ever see players.
+//
 // Routes:
 //   GET    /api/meta
 //   GET    /api/auth/login?return=…   GET /api/auth/callback   POST /api/auth/logout
@@ -25,9 +29,13 @@
 //   POST   /api/sessions/:id/reveal              host: reveal now
 //   POST   /api/sessions/:id/leftover-draw       host: leftover draw now
 //   POST   /api/sessions/:id/players             join
+//   GET    /api/sessions/:id/coop/:token         what a co-op link is for
+//   POST   /api/sessions/:id/coop/:token         become that player's co-op partner
 //   POST   /api/sessions/:id/pick                lock in an ethic option and an origin
-//   DELETE /api/sessions/:id/players/:userId     leave, host removes someone, or host forfeits a lot
+//   DELETE /api/sessions/:id/players/:userId     leave, host removes someone, or host forfeits a lot;
+//                                                for a partner: ends the co-op, the player stays
 import { avatarUrl, callback, currentLogin, login, logout, type User } from "./auth.ts";
+import { coopState, MAX_PARTNERS, type CoopState } from "./coop.ts";
 import { ORIGINS, RULESETS, type Ruleset, type RulesetId } from "./data.ts";
 import { HttpError, assertSameOrigin, json, log, randomId, readJson } from "./http.ts";
 import {
@@ -68,10 +76,13 @@ interface SessionRow {
   created_at: number;
 }
 
-interface PlayerRow {
+interface PersonRow {
   user_id: string;
   display_name: string;
   avatar: string | null;
+}
+
+interface PlayerRow extends PersonRow {
   joined_at: number;
   round: number;
   lot: string | null;
@@ -79,6 +90,8 @@ interface PlayerRow {
   pick_ethic: number | null;
   pick_origin: string | null;
   locked_at: number | null;
+  coop_token: string | null; // only ever sent to the player themselves
+  partners: PersonRow[]; // co-op partners sharing this seat, in join order
 }
 
 interface Ctx {
@@ -149,6 +162,8 @@ async function signedInRoute(ctx: Ctx, request: Request, method: string, parts: 
       if (depth === 3 && c === "reveal" && method === "POST") return revealNow(ctx, session);
       if (depth === 3 && c === "leftover-draw" && method === "POST") return leftoverDrawNow(ctx, session);
       if (depth === 3 && c === "players" && method === "POST") return join(ctx, session);
+      if (depth === 4 && c === "coop" && method === "GET") return coopInvite(ctx, session, d);
+      if (depth === 4 && c === "coop" && method === "POST") return joinCoop(ctx, session, d);
       if (depth === 3 && c === "pick" && method === "POST") return lockIn(ctx, session, await readJson(request));
       if (depth === 4 && c === "players" && method === "DELETE") return removePlayer(ctx, session, d);
     }
@@ -198,6 +213,7 @@ function meta(env: Env): Response {
     origins: Object.keys(ORIGINS),
     maxPlayers: MAX_PLAYERS,
     maxOptions: MAX_OPTIONS,
+    maxPartners: MAX_PARTNERS,
     maxOpenSessions: openSessionLimit(env),
   });
 }
@@ -213,8 +229,9 @@ async function me(ctx: Ctx): Promise<Response> {
       .bind(user.id),
     db
       .prepare(
-        `SELECT ${columns} FROM players p JOIN sessions s ON s.id = p.session_id JOIN users h ON h.id = s.host_id
-         WHERE p.user_id = ? ORDER BY s.draw_at DESC LIMIT 50`,
+        `SELECT ${columns} FROM sessions s JOIN users h ON h.id = s.host_id
+         WHERE s.id IN (SELECT session_id FROM players WHERE user_id = ?1 UNION SELECT session_id FROM partners WHERE user_id = ?1)
+         ORDER BY s.draw_at DESC LIMIT 50`,
       )
       .bind(user.id),
   ]);
@@ -286,7 +303,7 @@ async function sessionResponse(ctx: Ctx, session: SessionRow): Promise<Response>
   const { db, user, now } = ctx;
   const players = await listPlayers(db, session.id);
   const isHost = user?.id === session.host_id;
-  const mine = user ? players.find((p) => p.user_id === user.id) : undefined;
+  const mine = user ? seatOf(players, user.id) : undefined;
   const revealed = isRevealed(session, now);
 
   let lot: Lot | null = null;
@@ -307,25 +324,8 @@ async function sessionResponse(ctx: Ctx, session: SessionRow): Promise<Response>
     pool = { ethics: p.ethics.length, origins: p.origins.length };
   }
 
-  const settings = settingsOf(session);
   return json({
-    session: {
-      id: session.id,
-      name: session.name,
-      host: { id: session.host_id, name: session.host_name, avatarUrl: avatarUrl(session.host_id, session.host_avatar) },
-      drawAt: session.draw_at,
-      revealAt: session.reveal_at,
-      leftoverAt: session.leftover_at,
-      drawn: session.drawn_at !== null,
-      revealed,
-      leftoverDrawn: session.leftover_drawn_at !== null,
-      open: signupsOpen(session, now),
-      settings,
-      rulesetLabel: RULESETS[settings.ruleset].label,
-      maxPlayers: maxPlayers(settings),
-      playerCount: players.length,
-      pool,
-    },
+    session: { ...publicSession(session, now), playerCount: players.length, pool },
     viewer: user
       ? {
           id: user.id,
@@ -334,15 +334,19 @@ async function sessionResponse(ctx: Ctx, session: SessionRow): Promise<Response>
           late: mine?.round === 2,
           lot,
           pick: mine && mine.locked_at !== null ? { ethic: (mine.pick_ethic ?? 0) + 1, origin: mine.pick_origin } : null,
+          coop: !mine
+            ? null
+            : mine.user_id === user.id
+              ? { role: "captain", token: await coopTokenOf(db, session.id, mine), captain: person(mine), partners: mine.partners.map(person) }
+              : { role: "partner", captain: person(mine), partners: mine.partners.map(person) },
         }
       : null,
     // Names are only shown to signed-in Discord users. Whether someone locked in is
     // public; what they picked is not.
     players: user
       ? players.map((p) => ({
-          id: p.user_id,
-          name: p.display_name,
-          avatarUrl: avatarUrl(p.user_id, p.avatar),
+          ...person(p),
+          partners: p.partners.map(person),
           late: p.round === 2,
           locked: p.locked_at !== null,
           ...(isHost && revealed ? { seen: p.seen_at !== null } : {}),
@@ -368,13 +372,17 @@ async function join(ctx: Ctx, session: SessionRow): Promise<Response> {
        FROM sessions s
        WHERE s.id = ?1 AND ${signupsOpenSql("?3", "s.")}
          AND (SELECT COUNT(*) FROM players WHERE session_id = ?1) < ?4
+         AND NOT EXISTS (SELECT 1 FROM partners WHERE session_id = ?1 AND user_id = ?2)
        ON CONFLICT (session_id, user_id) DO NOTHING`,
     )
     .bind(session.id, user.id, now, limit)
     .run();
   if (result.meta.changes === 0) {
     const players = await listPlayers(db, session.id);
-    if (!players.some((p) => p.user_id === user.id)) {
+    const seat = seatOf(players, user.id);
+    if (seat && seat.user_id !== user.id)
+      throw new HttpError(409, `You're already in as ${seat.display_name}'s co-op partner. Leave that first to get a lot of your own.`);
+    if (!seat) {
       if (players.length >= limit) throw new HttpError(409, `This session is full (${limit} players).`);
       throw new HttpError(409, "Sign-ups for this session are closed.");
     }
@@ -384,10 +392,119 @@ async function join(ctx: Ctx, session: SessionRow): Promise<Response> {
   return sessionResponse(ctx, session);
 }
 
+// ---------------------------------------------------------------- co-op
+
+function findCaptain(players: PlayerRow[], token: string): PlayerRow {
+  const captain = players.find((p) => p.coop_token !== null && p.coop_token === token);
+  if (!captain) throw new HttpError(404, "This co-op link doesn't work any more. Ask the player who sent it for a new one.");
+  return captain;
+}
+
+/** What someone sees when they open a co-op link. Never anything about the lot. */
+async function coopInvite(ctx: Ctx, session: SessionRow, token: string): Promise<Response> {
+  const { db, user, now } = ctx;
+  const players = await listPlayers(db, session.id);
+  const captain = findCaptain(players, token);
+  const state = coopState(players, captain, user?.id ?? null);
+  return json({
+    session: publicSession(session, now),
+    signedIn: user !== null,
+    // Like the roster: names are for signed-in users.
+    captain: user ? person(captain) : null,
+    partners: user ? captain.partners.map(person) : null,
+    state,
+    refusal: refusalFor(state),
+    now,
+  });
+}
+
+const COOP_REFUSALS: Partial<Record<CoopState, string>> = {
+  "own-link": "This is your own co-op link. Send it to the players you want as your partners.",
+  full: `This empire already has ${MAX_PARTNERS} co-op partners, the most it can have.`,
+  elsewhere: "You're already another player's co-op partner in this session. Leave that first.",
+  "has-partner": "You have co-op partners of your own. Remove them first if you want to join someone else.",
+  "has-lot": "You already have a lot of your own in this session.",
+};
+const refusalFor = (state: CoopState): string | null => COOP_REFUSALS[state] ?? null;
+
+/**
+ * Become a player's co-op partner. This works at any time, also after the draws:
+ * a partner needs no lot of their own. Someone who has a seat but no lot yet gives
+ * up that seat. Both steps are one transaction and check the same conditions, so
+ * nobody loses their seat without getting a partner's.
+ */
+async function joinCoop(ctx: Ctx, session: SessionRow, token: string): Promise<Response> {
+  const { db, now } = ctx;
+  const user = requireUser(ctx);
+  const players = await listPlayers(db, session.id);
+  const captain = findCaptain(players, token);
+  const refuse = (state: CoopState) => {
+    const refusal = refusalFor(state);
+    if (refusal) throw new HttpError(409, refusal);
+  };
+  const state = coopState(players, captain, user.id);
+  refuse(state);
+  if (state === "joined") return json({ ok: true });
+
+  const roomForUser = `EXISTS (SELECT 1 FROM players WHERE session_id = ?1 AND user_id = ?3 AND coop_token = ?4)
+    AND (SELECT COUNT(*) FROM partners WHERE session_id = ?1 AND captain_id = ?3) < ${MAX_PARTNERS}
+    AND NOT EXISTS (SELECT 1 FROM partners WHERE session_id = ?1 AND captain_id = ?2)`;
+  const results = await db.batch([
+    db
+      .prepare(`DELETE FROM players WHERE session_id = ?1 AND user_id = ?2 AND lot IS NULL AND ${roomForUser}`)
+      .bind(session.id, user.id, captain.user_id, token),
+    db
+      .prepare(
+        `INSERT INTO partners (session_id, user_id, captain_id, joined_at)
+         SELECT ?1, ?2, ?3, ?5
+         WHERE ${roomForUser} AND NOT EXISTS (SELECT 1 FROM players WHERE session_id = ?1 AND user_id = ?2)
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(session.id, user.id, captain.user_id, token, now),
+  ]);
+  if (results[1].meta.changes === 0) {
+    // Something changed since we looked: say what it was.
+    const latest = await listPlayers(db, session.id);
+    const latestState = coopState(latest, findCaptain(latest, token), user.id);
+    refuse(latestState);
+    if (latestState !== "joined") throw new HttpError(409, "Couldn't join. Reload the page and try again.");
+  } else {
+    log("co-op partner joined", { session: session.id, player: captain.user_id, partner: user.id, gaveUpSeat: state === "switch" });
+  }
+  return json({ ok: true });
+}
+
+/**
+ * Takes one partner out of a co-op; the player keeps their seat and lot, and other partners stay.
+ * When the partner was removed rather than left, the old link stops working.
+ */
+async function removePartner(ctx: Ctx, session: SessionRow, seat: PlayerRow, partnerId: string): Promise<Response> {
+  const { db } = ctx;
+  const user = requireUser(ctx);
+  if (![partnerId, seat.user_id, session.host_id].includes(user.id)) throw new HttpError(403, "Only the host or the player can do that.");
+  const statements = [
+    db.prepare("DELETE FROM partners WHERE session_id = ? AND user_id = ? AND captain_id = ?").bind(session.id, partnerId, seat.user_id),
+  ];
+  if (user.id !== partnerId)
+    statements.push(db.prepare("UPDATE players SET coop_token = NULL WHERE session_id = ? AND user_id = ?").bind(session.id, seat.user_id));
+  await db.batch(statements);
+  log(user.id === partnerId ? "co-op partner left" : "co-op partner removed", { session: session.id, player: seat.user_id, partner: partnerId });
+  return sessionResponse(ctx, session);
+}
+
+/** The player's co-op token, made the first time they look at a session they're in. */
+async function coopTokenOf(db: D1Database, sessionId: string, seat: PlayerRow): Promise<string | null> {
+  if (seat.coop_token !== null) return seat.coop_token;
+  return db
+    .prepare("UPDATE players SET coop_token = COALESCE(coop_token, ?) WHERE session_id = ? AND user_id = ? RETURNING coop_token")
+    .bind(randomId(20), sessionId, seat.user_id)
+    .first<string>("coop_token");
+}
+
 async function lockIn(ctx: Ctx, session: SessionRow, body: Record<string, unknown>): Promise<Response> {
   const { db, now } = ctx;
   const user = requireUser(ctx);
-  const mine = (await listPlayers(db, session.id)).find((p) => p.user_id === user.id);
+  const mine = seatOf(await listPlayers(db, session.id), user.id); // a co-op partner locks in for both
   if (!mine) throw new HttpError(409, "You're not in this session.");
   if (!mine.lot || !isRevealed(session, now)) throw new HttpError(409, "Your lot isn't revealed yet.");
   if (mine.locked_at !== null) throw new HttpError(409, "You've already locked in.");
@@ -409,22 +526,24 @@ async function lockIn(ctx: Ctx, session: SessionRow, body: Record<string, unknow
       `UPDATE players SET pick_ethic = ?, pick_origin = ?, locked_at = ?
        WHERE session_id = ? AND user_id = ? AND locked_at IS NULL AND lot IS NOT NULL`,
     )
-    .bind(option - 1, origin, now, session.id, user.id)
+    .bind(option - 1, origin, now, session.id, mine.user_id)
     .run();
   if (result.meta.changes === 0) throw new HttpError(409, "Couldn't lock in. Reload the page and try again.");
-  log("player locked in", { session: session.id, player: user.id });
+  log("player locked in", { session: session.id, player: mine.user_id, by: user.id });
   return sessionResponse(ctx, session);
 }
 
 async function removePlayer(ctx: Ctx, session: SessionRow, userId: string): Promise<Response> {
   const { db } = ctx;
   const user = requireUser(ctx);
+  const seat = seatOf(await listPlayers(db, session.id), userId);
+  if (seat && seat.user_id !== userId) return removePartner(ctx, session, seat, userId);
   const isHost = user.id === session.host_id;
   if (userId !== user.id && !isHost) throw new HttpError(403, "Only the host can do that.");
 
   // The host can remove anyone: before the first draw that's just taking them off
   // the roster, after it it forfeits their lot. Players can leave only while they
-  // hold nothing yet.
+  // hold nothing yet. Co-op partners go with them (ON DELETE CASCADE).
   const result = isHost
     ? await db.prepare("DELETE FROM players WHERE session_id = ? AND user_id = ?").bind(session.id, userId).run()
     : await db
@@ -692,15 +811,52 @@ async function findSession(db: D1Database, id: string): Promise<SessionRow> {
 }
 
 async function listPlayers(db: D1Database, sessionId: string): Promise<PlayerRow[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT p.user_id, u.display_name, u.avatar, p.joined_at, p.round, p.lot, p.seen_at, p.pick_ethic, p.pick_origin, p.locked_at
-       FROM players p JOIN users u ON u.id = p.user_id
-       WHERE p.session_id = ? ORDER BY p.round, p.joined_at, u.display_name`,
-    )
-    .bind(sessionId)
-    .all<PlayerRow>();
-  return results;
+  // One batch, so the partners belong to exactly these players.
+  const [players, partners] = await db.batch([
+    db
+      .prepare(
+        `SELECT p.user_id, u.display_name, u.avatar, p.joined_at, p.round, p.lot, p.seen_at, p.pick_ethic, p.pick_origin, p.locked_at, p.coop_token
+         FROM players p JOIN users u ON u.id = p.user_id
+         WHERE p.session_id = ? ORDER BY p.round, p.joined_at, u.display_name`,
+      )
+      .bind(sessionId),
+    db
+      .prepare(
+        `SELECT c.captain_id, c.user_id, u.display_name, u.avatar FROM partners c JOIN users u ON u.id = c.user_id
+         WHERE c.session_id = ? ORDER BY c.joined_at, u.display_name`,
+      )
+      .bind(sessionId),
+  ]);
+  const partnerRows = partners.results as (PersonRow & { captain_id: string })[];
+  return (players.results as Omit<PlayerRow, "partners">[]).map((p) => ({
+    ...p,
+    partners: partnerRows.filter((c) => c.captain_id === p.user_id),
+  }));
+}
+
+/** The seat someone plays from: their own, or the one they share as a co-op partner. */
+const seatOf = (players: PlayerRow[], userId: string) => players.find((p) => p.user_id === userId || p.partners.some((c) => c.user_id === userId));
+
+const person = (p: PersonRow) => ({ id: p.user_id, name: p.display_name, avatarUrl: avatarUrl(p.user_id, p.avatar) });
+
+/** What anyone with a link may know about a session. */
+function publicSession(s: SessionRow, now: number) {
+  const settings = settingsOf(s);
+  return {
+    id: s.id,
+    name: s.name,
+    host: { id: s.host_id, name: s.host_name, avatarUrl: avatarUrl(s.host_id, s.host_avatar) },
+    drawAt: s.draw_at,
+    revealAt: s.reveal_at,
+    leftoverAt: s.leftover_at,
+    drawn: s.drawn_at !== null,
+    revealed: isRevealed(s, now),
+    leftoverDrawn: s.leftover_drawn_at !== null,
+    open: signupsOpen(s, now),
+    settings,
+    rulesetLabel: RULESETS[settings.ruleset].label,
+    maxPlayers: maxPlayers(settings),
+  };
 }
 
 function settingsOf(s: SessionRow): Settings {

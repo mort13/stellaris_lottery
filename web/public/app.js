@@ -1,6 +1,7 @@
-// Stellaris Lottery front end: one small page that renders one of two views.
+// Stellaris Lottery front end: one small page that renders one of three views.
 //   /          sign in, open a session, list your sessions
 //   /s/<id>    a session: join it, see your lot, and (for the host) manage it
+//   /s/<id>/coop/<token>   an invite to become a player's co-op partner
 // Everyone signs in with Discord; the login lives in an HttpOnly cookie.
 
 const app = document.getElementById("app");
@@ -568,7 +569,7 @@ function createStation(seed, { memory = null, status = true } = {}) {
 
     marks.replaceChildren(...BERTHS.slice(0, capacity).flatMap((b, i) => (taken.has(i) ? [] : [svg("circle", { class: "berth", cx: b.x, cy: b.y, r: 3 })])));
     const n = ships.size;
-    root.setAttribute("aria-label", `A space station with ${n} ship${n === 1 ? "" : "s"} docked, one for each player.`);
+    root.setAttribute("aria-label", `A space station with ${n} ship${n === 1 ? "" : "s"} docked, one for each empire.`);
     if (line) {
       const free = Math.max(0, capacity - n);
       const text = [`${n} ship${n === 1 ? "" : "s"} docked`];
@@ -740,11 +741,21 @@ let dock = null; // the session page's station, kept across re-renders so ships 
 let shown = null; // the data on screen, to tell what changed when polling
 let poller = null;
 
-/** One ship per player. Signed-out visitors only get the count, so their ships stay anonymous. */
+/** One ship per player; co-op partners share it. Signed-out visitors only get the count, so their ships stay anonymous. */
 const crewOf = ({ session: s, viewer, players }) =>
   players
-    ? players.map((p) => ({ id: p.id, name: p.name, you: p.id === viewer?.id, locked: p.locked }))
+    ? players.map((p) => ({
+        id: p.id, name: nameList([p, ...p.partners].map((c) => c.name)),
+        you: Boolean(viewer) && [p, ...p.partners].some((c) => c.id === viewer.id), locked: p.locked,
+      }))
     : Array.from({ length: s.playerCount }, (_, i) => ({ id: `#${i + 1}`, name: null }));
+
+const titleRow = (s, isHost) =>
+  h("section", { class: "title-row" },
+    h("div", {},
+      h("p", { class: "eyebrow host-line" }, avatar(s.host, "avatar-small"), isHost ? "You're the host" : `Hosted by ${s.host.name}`),
+      h("h1", {}, s.name)),
+    statusPill(statusOf(s)));
 
 function renderSession(data) {
   const { session: s, viewer, players } = data;
@@ -754,14 +765,11 @@ function renderSession(data) {
   if (dock?.id !== s.id) dock = { id: s.id, station: createStation(s.id, { memory: `sl-dock-${s.id}${players ? "" : "-anon"}` }) };
 
   render(
-    h("section", { class: "title-row" },
-      h("div", {},
-        h("p", { class: "eyebrow host-line" }, avatar(s.host, "avatar-small"), isHost ? "You're the host" : `Hosted by ${s.host.name}`),
-        h("h1", {}, s.name)),
-      statusPill(statusOf(s))),
+    titleRow(s, isHost),
     h("p", { class: "muted" }, settingsSummary(s)),
     isHost && !s.drawn ? null : draftRules(s), // before the draw the host sees it in the settings form
     viewer ? playerSection(s, viewer, call) : signInCard(s),
+    viewer?.coop ? coopCard(s, viewer, call) : null,
     isHost && s.open ? inviteCard(s) : null,
     crewCard(s, players, viewer, call, dock.station.element),
     s.pool && viewer ? poolCard(s) : null,
@@ -801,6 +809,8 @@ async function pollSession() {
   const newBody = fresh.querySelector(".crew-body");
   if (body && newBody) body.replaceWith(newBody);
   dock.station.update(crewOf(data), { capacity: data.session.maxPlayers, open: data.session.open });
+  if (JSON.stringify(data.viewer?.coop) !== JSON.stringify(shown.viewer?.coop))
+    document.getElementById("coop")?.replaceWith(coopCard(data.session, data.viewer, sessionCall(id)));
   shown = data;
 }
 document.addEventListener("visibilitychange", () => {
@@ -817,9 +827,13 @@ function signInCard(s) {
 }
 
 function playerSection(s, viewer, call) {
+  // Co-op partners have their own way out, on the co-op card.
   const leaveButton = () =>
-    actionButton("Leave this session", "btn btn-danger btn-small", "Leave this session? You can join again while sign-ups are open.",
-      () => call(`/players/${encodeURIComponent(viewer.id)}`, "DELETE"));
+    viewer.coop?.role === "partner"
+      ? null
+      : actionButton("Leave this session", "btn btn-danger btn-small",
+        () => `Leave this session? ${coopMates().length ? `Your empire goes with you, so ${nameList(coopMates())} will be out too. ` : ""}You can join again while sign-ups are open.`,
+        () => call(`/players/${encodeURIComponent(viewer.id)}`, "DELETE"));
 
   if (viewer.joined) {
     if (viewer.lot) return lotSection(s, viewer, call);
@@ -858,6 +872,44 @@ function playerSection(s, viewer, call) {
     actionButton("Join", "btn btn-primary", null, () => call("/players", "POST")));
 }
 
+/** "Ann", "Ann & Bob", "Ann, Bob & Cat" */
+const nameList = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} & ${names.at(-1)}`);
+
+/** The names of everyone else in the viewer's empire; empty when they play alone. */
+const matesOf = (viewer) =>
+  viewer?.coop ? [viewer.coop.captain, ...viewer.coop.partners].filter((p) => p.id !== viewer.id).map((p) => p.name) : [];
+/** The same, as of the latest data: partners can join while the page is open. */
+const coopMates = () => matesOf(shown?.viewer);
+
+/** For players: who they share their empire with, and the link to invite partners while there's room. */
+function coopCard(s, viewer, call) {
+  const { coop } = viewer;
+  const mates = matesOf(viewer);
+  const end = (person, label, confirmText) =>
+    actionButton(label, "btn btn-danger btn-small", confirmText, () => call(`/players/${encodeURIComponent(person.id)}`, "DELETE"));
+  const shared = h("p", {}, "You run one empire together: one seat, one lot.", viewer.pick ? null : " Any of you can lock in, and it counts for everyone.");
+  if (coop.role === "partner")
+    return h("section", { class: "card", id: "coop" },
+      h("h2", {}, `Co-op with ${nameList(mates)}`), shared,
+      end(viewer, "Leave co-op", `Leave the co-op with ${nameList(mates)}? ${coop.captain.name} keeps the empire. You'd need the co-op link to come back.`));
+
+  const free = META.maxPartners - coop.partners.length;
+  const url = `${location.origin}/s/${s.id}/coop/${coop.token}`;
+  const linkNote = `Send it only to people you want in your empire. Whoever joins with it sees your lot${
+    free === 1 ? ", and there's only one spot left." : "."}`;
+  return h("section", { class: "card", id: "coop" },
+    h("h2", {}, mates.length ? `Co-op with ${nameList(mates)}` : "Invite co-op partners"),
+    mates.length
+      ? [shared,
+        h("div", { class: "button-row" }, coop.partners.map((p) =>
+          end(p, `Remove ${p.name}`, `Remove ${p.name} as your co-op partner? You keep the empire and get a new co-op link; the old one stops working.`)))]
+      : h("p", {}, `Want to run your empire with others? Send this link to up to ${META.maxPartners} people. They share your seat and your lot instead of getting their own.`),
+    free > 0
+      ? [mates.length ? h("p", {}, `There's room for ${free} more. Send them this link:`) : null,
+        linkBox(url, linkNote)]
+      : h("p", { class: "hint" }, `Your empire is full: ${META.maxPartners} co-op partners is the most.`));
+}
+
 function fitsText(fits, optionCount) {
   if (fits.length === optionCount && optionCount > 1) return "fits every option";
   if (fits.length === 1) return `fits option ${fits[0]}`;
@@ -867,7 +919,7 @@ function fitsText(fits, optionCount) {
 /** The player's lot: pick one ethic option and one origin that fits it, then lock in. */
 function lotSection(s, viewer, call) {
   const { lot, pick } = viewer;
-  if (pick) return lockedLot(s, lot, pick);
+  if (pick) return lockedLot(lot, pick, matesOf(viewer).length > 0);
   const n = lot.ethics.length;
   // An option needs an origin that works with it, unless the lot has no origins at all.
   const pickable = (i) => lot.origins.length === 0 || lot.origins.some((o) => o.fits.includes(i + 1));
@@ -898,7 +950,7 @@ function lotSection(s, viewer, call) {
       h("h2", {}, "Lock in"),
       h("p", {}, "Until you lock in, you keep all your options. Locking in is final: you keep your pick, and the rest of your lot goes back into the pool",
         leftoverPending(s) ? [" for the leftover draw on ", h("strong", {}, formatDate(s.leftoverAt)), "."] : "."),
-      h("p", { class: "muted" }, "Nobody, not even the host, sees what you picked. They only see that you locked in."),
+      h("p", { class: "muted" }, "Nobody outside your empire sees what you picked, not even the host. The others only see that you locked in."),
       lockButton),
   );
 
@@ -922,7 +974,7 @@ function lotSection(s, viewer, call) {
     e.preventDefault();
     const { ethic, origin } = chosen();
     const what = origin ? `option ${ethic} with ${origin}` : `option ${ethic}`;
-    if (!confirm(`Lock in ${what}? You can't change it afterwards, and the rest of your lot goes back into the pool.`)) return;
+    if (!confirm(`Lock in ${what}${coopMates().length ? ` for ${nameList(["you", ...coopMates()])}` : ""}? You can't change it afterwards, and the rest of your lot goes back into the pool.`)) return;
     try {
       await busy(lockButton, () => call("/pick", "POST", { ethic, origin: origin || null }));
     } catch (err) {
@@ -932,7 +984,7 @@ function lotSection(s, viewer, call) {
   return form;
 }
 
-function lockedLot(s, lot, pick) {
+function lockedLot(lot, pick, shared) {
   const n = lot.ethics.length;
   const returned = h("span", { class: "returned-note" }, "back in the pool");
   return [
@@ -940,7 +992,7 @@ function lockedLot(s, lot, pick) {
       h("h2", {}, "You're locked in"),
       h("p", {}, "Your empire: ", h("strong", {}, lot.ethics[pick.ethic - 1].join(", ")),
         pick.origin ? [" with ", h("strong", {}, pick.origin)] : null, "."),
-      h("p", { class: "muted" }, "Keep it to yourself. The rest of your lot went back into the pool.")),
+      h("p", { class: "muted" }, shared ? "Keep it within your empire." : "Keep it to yourself.", " The rest of your lot went back into the pool.")),
     h("section", { class: "card lot" },
       h("h2", {}, "Your ethics"),
       h("ol", { class: "options" },
@@ -998,18 +1050,26 @@ function crewCard(s, players, viewer, call, station) {
     button.setAttribute("aria-label", label);
     return button;
   };
+  const partnerNames = (p) => `co-op partner${p.partners.length === 1 ? "" : "s"} ${nameList(p.partners.map((c) => c.name))}`;
   const hostButton = (p) => {
     if (!isHost) return null;
     if (!s.drawn) {
       if (p.id === viewer.id) return null; // the host has the Leave button
+      if (p.partners.length)
+        return removeButton(p, `Remove ${p.name}`, `Remove ${p.name} from the session, along with ${partnerNames(p)}?`);
       return removeButton(p, `Remove ${p.name}`, `Remove ${p.name} from the session?`);
     }
     const holdsLot = !(p.late && leftoverPending(s));
     return holdsLot
       ? removeButton(p, `Forfeit ${p.name}'s lot`,
-        `Forfeit ${p.name}'s lot? ${p.id === viewer.id ? "You leave" : "They leave"} the game, and the whole lot goes back into the pool.`)
+        `Forfeit ${p.name}'s lot? ${p.id === viewer.id ? "You leave" : "They leave"} the game${p.partners.length ? ` along with ${partnerNames(p)}` : ""}, and the whole lot goes back into the pool.`)
       : removeButton(p, `Remove ${p.name}`, `Remove ${p.name} from the session?`);
   };
+  const person = (p) =>
+    h("span", { class: "person" }, avatar(p), p.name,
+      p.id === s.host.id ? h("span", { class: "tag" }, "host") : null,
+      p.id === viewer?.id ? h("span", { class: "tag" }, "you") : null);
+  const pairs = players.some((p) => p.partners.length > 0);
   return h("section", { class: "card", id: "crew" },
     h("h2", {}, `Players (${players.length} / ${s.maxPlayers})`),
     station,
@@ -1018,12 +1078,20 @@ function crewCard(s, players, viewer, call, station) {
         ? h("p", { class: "muted" }, "Nobody has joined yet.")
         : h("ul", { class: "roster" },
           players.map((p) => h("li", {},
-            h("span", { class: "person" }, avatar(p), p.name,
-              p.id === s.host.id ? h("span", { class: "tag" }, "host") : null,
-              p.id === viewer?.id ? h("span", { class: "tag" }, "you") : null),
+            p.partners.length
+              ? h("span", { class: "empire" }, person(p), p.partners.map((c) =>
+                h("span", { class: "person" }, h("span", { class: "muted" }, "+"), person(c),
+                  isHost && c.id !== viewer.id
+                    ? removeButton(c, `Remove co-op partner ${c.name}`, `Remove ${c.name} as ${p.name}'s co-op partner? ${p.name} stays in the session.`)
+                    : null)))
+              : person(p),
             h("span", { class: "roster-status" }, status(p), hostButton(p))))),
+      pairs ? h("p", { class: "hint" }, "Co-op partners share one ship and one lot, and count as one player together.") : null,
       s.revealed ? h("p", { class: "hint" }, "Filled ships have locked in.") : null,
-      isHost && s.drawn ? h("p", { class: "hint" }, "× forfeits a player's lot: they leave the game and everything in their lot goes back into the pool.") : null),
+      isHost && s.drawn
+        ? h("p", { class: "hint" }, "× at the end of a row forfeits that lot: whoever holds it leaves the game and everything in it goes back into the pool.",
+          pairs ? " × next to a co-op partner only removes the partner." : null)
+        : null),
   );
 }
 
@@ -1123,6 +1191,49 @@ function hostActions(s, players, call) {
     h("p", { class: "hint" }, "As the host you never see anyone's lot or pick, only your own if you join."));
 }
 
+// ------------------------------------------------------------------ co-op invite
+
+async function coopView(id, token) {
+  const path = `/sessions/${encodeURIComponent(id)}/coop/${encodeURIComponent(token)}`;
+  const [me, invite] = await Promise.all([api("/me"), api(path), loadMeta()]);
+  const { session: s, captain, partners, state, refusal } = invite;
+  const home = `/s/${s.id}`;
+  if (state === "joined") return location.replace(home);
+  renderAccount(me.user);
+
+  const toSession = () => h("a", { class: "btn", href: home }, "Go to the session");
+  const joinButton = (confirmText) =>
+    actionButton("Join as co-op partner", "btn btn-primary", confirmText, async () => {
+      await api(path, { method: "POST" });
+      location.href = home;
+    });
+  const together = "You run one empire together: you share their seat and their lot, and any of you can lock in the ethics and origin.";
+
+  let card;
+  if (refusal)
+    card = h("section", { class: "card card-accent" },
+      h("h2", {}, state === "own-link" ? "Your co-op link" : "You can't join with this link"), h("p", {}, refusal), toSession());
+  else if (!invite.signedIn)
+    card = h("section", { class: "card card-accent" },
+      h("h2", {}, "You're invited to play co-op"),
+      h("p", {}, "A player in this session wants you as a co-op partner. ", together),
+      h("p", {}, "Sign in with Discord to see who it is and join."), discordButton());
+  else
+    card = h("section", { class: "card card-accent" },
+      h("h2", { class: "host-line" }, avatar(captain), `Play co-op with ${captain.name}?`),
+      h("p", {}, together),
+      partners.length ? h("p", { class: "muted" }, `Already in this empire: ${nameList([captain, ...partners].map((p) => p.name))}.`) : null,
+      state === "switch"
+        ? h("p", { class: "banner" }, `You already joined this session for yourself. If you join ${captain.name}, you give up your own seat and won't get a lot of your own.`)
+        : null,
+      h("div", { class: "actions" },
+        joinButton(state === "switch" ? `Give up your own seat and join ${captain.name}?` : null), toSession()));
+
+  render(titleRow(s, me.user?.id === s.host.id), h("p", { class: "muted" }, settingsSummary(s)), card,
+    h("section", { class: "card" }, h("h2", {}, "Timeline"), timeline(s)));
+  startTicker(() => route());
+}
+
 function notFoundView() {
   render(h("section", { class: "card" }, h("h1", {}, "Lost in the void"), h("p", {}, "There's no page here."),
     h("a", { class: "btn", href: "/" }, "Back to the start")));
@@ -1136,6 +1247,8 @@ async function route() {
     if (path === "/") return await homeView();
     const match = /^\/s\/([a-z0-9]{4,32})$/.exec(path);
     if (match) return await sessionView(match[1]);
+    const coop = /^\/s\/([a-z0-9]{4,32})\/coop\/([a-z0-9]{8,64})$/.exec(path);
+    if (coop) return await coopView(coop[1], coop[2]);
     notFoundView();
   } catch (err) {
     renderError(err);

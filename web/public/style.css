@@ -356,6 +356,7 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator { filter: invert
 .btn-icon:hover { color: var(--danger); border-color: #6b2a1c; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.banner + .actions { margin-top: 14px; }
 
 .linkbox { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .linkbox input { flex: 1 1 260px; font-size: 0.88rem; }
@@ -503,6 +504,7 @@ fieldset:disabled { opacity: 0.55; }
 .host-line { display: flex; align-items: center; gap: 8px; }
 .person { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
 .tag {
+  white-space: nowrap;
   font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -542,6 +544,7 @@ fieldset:disabled { opacity: 0.55; }
 .pool-stats div { display: flex; flex-direction: column; }
 .pool-stats strong { font-size: 1.8rem; line-height: 1.1; color: var(--amber); font-variant-numeric: tabular-nums; text-shadow: 0 0 6px rgba(255, 180, 58, 0.5); }
 
+.empire { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .roster-status { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .small { font-size: 0.82rem; }
 

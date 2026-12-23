@@ -20,6 +20,14 @@ It runs on Cloudflare Workers with a D1 database.
   joins like anyone else if they want to play too. The session page shows a space station with one
   ship per player. While people can still join or lock in, the page looks for changes every 15 seconds
   it's on screen: newcomers' ships fly in, and locked-in players' ships fill in.
+- **Co-op:** everyone who joined finds a second, secret link on the session page, `/s/<id>/coop/<token>`,
+  to invite up to three partners (`MAX_PARTNERS` in `src/coop.ts`). They all run one empire: partners share
+  the player's seat, ship and lot, take no seat of their own, and any of them can lock in for everyone.
+  The link works at any time, also after the draws, until the empire is full. Someone who already joined
+  for themselves can switch as long as they have no lot yet; they give up their own seat. A partner can
+  leave, and the player or the host can remove one; the player keeps the empire. Removing a partner
+  replaces the link, so the old one stops working. If the player leaves or the host forfeits their lot,
+  the partners are out too. The host never sees the co-op links.
 - **The draw:** the first request after the draw date runs the lottery, so no cron job is needed. From the
   reveal date on, each player sees their ethic options and origins on the session page. The host can
   also draw or reveal early.
@@ -91,6 +99,7 @@ data in `src/data.ts`. Differences from the Python script:
 |------|--------------|
 | `src/index.ts` | API routes, the 10-session limit, both draws, lock-ins and forfeits |
 | `src/auth.ts` | Discord sign-in, login cookie |
+| `src/coop.ts` | who may become a partner through a co-op link, and how many |
 | `src/lottery.ts`, `src/data.ts` | the lottery and the game data |
 | `public/` | the single page front end; `theme.js`, `rr.css`, `rr.js` and `rr-*.svg` are the blue theme |
 | `migrations/` | D1 schema |
@@ -110,7 +119,7 @@ npm run dev                      # http://localhost:8787
 The fake Discord asks which name to sign in as, so you can try the site as several players. To use
 your real Discord app locally instead, follow the comments in `.dev.vars.example`.
 
-`npm test` runs the lottery tests, and `npm run check` type-checks the Worker.
+`npm test` runs the unit tests, and `npm run check` type-checks the Worker.
 
 ## Deploy to Cloudflare
 
